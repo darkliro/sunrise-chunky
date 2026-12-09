@@ -1,0 +1,736 @@
+# pop4959/Chunky parity ledger for sunrise-chunky.
+#
+# Upstream oracle: /tmp/upstream-chunky on pc-fixe (pop4959/Chunky master,
+# cloned 2026-12-09). Full reasoning: PARITY_AUDIT.md. Execution order:
+# MASTERPLAN.md.
+#
+# status: "done" | "partial" | "todo" | "platform"
+# coverage score: done = 1, partial = 0.5, todo = 0, platform = 0
+# "platform" means the upstream mechanism has no Rust equivalent at this layer
+# and the entry names the host substitute. It never means "silently skipped".
+#
+# `tests` is evidence, not a plan: a row may only list test names that exist in
+# the tree today, so every "done" and "platform" row has at least one entry and
+# every "todo" row has `tests = []`. `files` points at the code that carries the
+# row today, not at a file a future wave is expected to add.
+#
+# Verified counts for the curved shapes come from Chunky's own ShapeTest
+# (centre -500,500; radii 1000 x 500 blocks) and are pinned by
+# `chunky_shape_counts_match_upstream`.
+
+# ============================================================================
+# 1. Selection
+# ============================================================================
+
+[[feature]]
+id = "selection.defaults"
+category = "selection"
+upstream = "common/src/main/java/org/popcraft/chunky/Selection.java:16-19, 118-126"
+status = "done"
+weight = 2
+wave = 1
+owner = "W1"
+files = ["src/selection.rs"]
+semantics = ["world-overworld", "center-0-0", "radius-500", "shape-square", "pattern-default"]
+tests = ["defaults_match_chunky", "default_engine_matches_chunky"]
+notes = "Pattern default in upstream is ring, which is a todo row here; sunrise-chunky defaults to loop until ring lands."
+
+[[feature]]
+id = "selection.center_chunk"
+category = "selection"
+upstream = "common/src/main/java/org/popcraft/chunky/Selection.java:52-54"
+status = "done"
+weight = 2
+wave = 1
+owner = "W1"
+files = ["src/selection.rs"]
+semantics = ["block-to-chunk", "floor-negative", "chunk-pos"]
+tests = ["center_chunk_floors_negative_coordinates", "center_offsets_every_position"]
+notes = "Java's (int) x >> 4; here floor division, which agrees for integer block coordinates."
+
+[[feature]]
+id = "selection.radius_chunks"
+category = "selection"
+upstream = "common/src/main/java/org/popcraft/chunky/Selection.java:55-60"
+status = "done"
+weight = 2
+wave = 1
+owner = "W1"
+files = ["src/selection.rs", "src/shape.rs"]
+semantics = ["ceil-blocks-over-16", "diameter-2r-plus-1", "diameter-regions"]
+tests = ["radius_chunks_round_up", "area_uses_chunk_radius"]
+notes = "Region radius is derived by the host; the crate only needs chunk radii."
+
+[[feature]]
+id = "selection.validation"
+category = "selection"
+upstream = "common/src/main/java/org/popcraft/chunky/util/Input.java:115-117"
+status = "done"
+weight = 2
+wave = 1
+owner = "W1"
+files = ["src/selection.rs", "src/error.rs"]
+semantics = ["finite", "non-negative-radius", "world-limit-30m", "no-silent-clamp"]
+tests = ["area_rejects_negative_radius", "area_rejects_past_world_limit", "commands_reject_an_invalid_selection"]
+notes = "Upstream reports help text on invalid input; here the error is explicit so the router can say why."
+
+# ============================================================================
+# 2. Shapes
+# ============================================================================
+
+[[feature]]
+id = "shape.square"
+category = "shape"
+upstream = "common/src/main/java/org/popcraft/chunky/shape/Square.java:45-48"
+status = "done"
+weight = 2
+wave = 2
+owner = "W2"
+files = ["src/shape.rs"]
+semantics = ["radius-x-both-axes", "radius-z-ignored", "inclusive-boundary"]
+tests = ["square_ignores_radius_z_like_chunky", "shape_names_parse_and_list_all"]
+notes = "Chunky's square reads radiusX for both bounds; radiusZ is only used by rectangle/ellipse."
+
+[[feature]]
+id = "shape.rectangle"
+category = "shape"
+upstream = "common/src/main/java/org/popcraft/chunky/shape/Rectangle.java:48-52"
+status = "done"
+weight = 2
+wave = 2
+owner = "W2"
+files = ["src/shape.rs"]
+semantics = ["rectangular-bounds", "both-radii", "inclusive-boundary"]
+tests = ["chunky_shape_counts_match_upstream", "count_matches_iteration_for_every_shape"]
+notes = "Bounding box is the shape itself; 127 x 65 = 8255 chunks for the ShapeTest radii."
+
+[[feature]]
+id = "shape.circle"
+category = "shape"
+upstream = "common/src/main/java/org/popcraft/chunky/shape/Circle.java:13-15"
+status = "done"
+weight = 3
+wave = 2
+owner = "W2"
+files = ["src/shape.rs"]
+semantics = ["hypot-distance", "radius-x", "chunk-centre", "half-chunk-boundary"]
+tests = ["circle_excludes_bounding_corner", "chunky_shape_counts_match_upstream"]
+notes = "Block-space radius (16r+8) evaluated at chunk centres is chunk-space radius r+0.5; 12645 chunks in ShapeTest."
+
+[[feature]]
+id = "shape.ellipse"
+category = "shape"
+upstream = "common/src/main/java/org/popcraft/chunky/shape/Ellipse.java:13-15"
+status = "done"
+weight = 3
+wave = 2
+owner = "W2"
+files = ["src/shape.rs"]
+semantics = ["normalised-radii", "both-radii", "half-chunk-boundary"]
+tests = ["chunky_shape_counts_match_upstream", "count_matches_iteration_for_every_shape"]
+notes = "6503 chunks in ShapeTest; per-row count is O(radiusX)."
+
+[[feature]]
+id = "shape.diamond"
+category = "shape"
+upstream = "common/src/main/java/org/popcraft/chunky/shape/Diamond.java:13-18, 45-63"
+status = "done"
+weight = 2
+wave = 2
+owner = "W2"
+files = ["src/shape.rs"]
+semantics = ["manhattan-distance", "radius-x", "inclusive-boundary"]
+tests = ["diamond_is_a_manhattan_ball", "chunky_shape_counts_match_upstream"]
+notes = "8065 = 1 + 2r(r+1) chunks; the closed form matches iteration and upstream."
+
+[[feature]]
+id = "shape.star"
+category = "shape"
+upstream = "common/src/main/java/org/popcraft/chunky/shape/Star.java:22-96"
+status = "done"
+weight = 3
+wave = 2
+owner = "W2"
+files = ["src/shape.rs"]
+semantics = ["five-point-star", "outer-54-342-degrees", "inner-ratio-0.381966", "even-odd-inside"]
+tests = ["star_has_five_arms_and_a_notch", "chunky_shape_counts_match_upstream"]
+notes = "Ten-vertex polygon from the same outer angles; 4518 chunks in ShapeTest. Count falls back to a scan because vertical slices are not contiguous."
+
+[[feature]]
+id = "shape.triangle"
+category = "shape"
+upstream = "common/src/main/java/org/popcraft/chunky/shape/Triangle.java:16-19, 38-49"
+status = "done"
+weight = 2
+wave = 2
+owner = "W2"
+files = ["src/shape.rs"]
+semantics = ["apex-up", "base-down", "half-planes", "radius-x"]
+tests = ["triangle_has_apex_and_base", "chunky_shape_counts_match_upstream"]
+notes = "8065 chunks; per-row count is O(radiusX)."
+
+[[feature]]
+id = "shape.chunk_count"
+category = "shape"
+upstream = "common/src/test/java/org/popcraft/chunky/shape/ShapeTest.java:14-77"
+status = "done"
+weight = 3
+wave = 2
+owner = "W2"
+files = ["src/shape.rs"]
+semantics = ["closed-form-rectangles", "closed-form-diamond", "per-row-curves", "iteration-agreement"]
+tests = ["count_matches_iteration_for_every_shape", "chunky_shape_counts_match_upstream"]
+notes = "Every count agrees with the iterator; the seven ShapeTest values are pinned."
+
+[[feature]]
+id = "shape.bounds"
+category = "shape"
+upstream = "common/src/main/java/org/popcraft/chunky/iterator/ChunkIteratorFactory.java:17-36"
+status = "done"
+weight = 2
+wave = 2
+owner = "W2"
+files = ["src/shape.rs"]
+semantics = ["square-bounding-for-square-like", "rect-bounding-for-rectangle-ellipse", "complement-iterator"]
+tests = ["every_shape_contains_its_centre", "outside_iter_is_the_bounding_set_complement"]
+notes = "Chunky's loop iterator uses a rectangular box even for the square shape; this crate fixes that so the pattern never changes the selected set."
+
+# ============================================================================
+# 3. Patterns and iteration
+# ============================================================================
+
+[[feature]]
+id = "pattern.loop"
+category = "pattern"
+upstream = "common/src/main/java/org/popcraft/chunky/iterator/Loop2ChunkIterator.java:18-81"
+status = "done"
+weight = 3
+wave = 2
+owner = "W2"
+files = ["src/shape.rs"]
+semantics = ["x-outer", "z-inner", "north-to-south", "shape-filtered"]
+tests = ["loop_walks_columns_with_z_inside", "pattern_does_not_change_the_selected_set"]
+notes = "Chunky yields the bounding box and GenerationTask filters; this iterator yields the filtered set directly."
+
+[[feature]]
+id = "pattern.concentric"
+category = "pattern"
+upstream = "common/src/main/java/org/popcraft/chunky/iterator/ConcentricChunkIterator.java:14-104"
+status = "done"
+weight = 3
+wave = 2
+owner = "W2"
+files = ["src/shape.rs"]
+semantics = ["centre-first", "chebyshev-rings", "down-left-up-right", "shape-filtered"]
+tests = ["concentric_starts_at_centre_and_grows_outwards", "ring_iterators_skip_chunks_outside_the_shape"]
+notes = "Ring r is the square perimeter at distance r, ordered from (r, r-1) down, left, up, right."
+
+[[feature]]
+id = "pattern.spiral"
+category = "pattern"
+upstream = "common/src/main/java/org/popcraft/chunky/iterator/SpiralChunkIterator.java:12-148"
+status = "done"
+weight = 2
+wave = 2
+owner = "W2"
+files = ["src/shape.rs"]
+semantics = ["centre-first", "right-down-left-up", "span-1-1-2-2", "same-sequence-as-concentric"]
+tests = ["spiral_matches_concentric", "pattern_names_parse_and_list_all"]
+notes = "Upstream's spiral state machine emits the same ring order as concentric; both share RingIter rather than duplicating it."
+
+[[feature]]
+id = "pattern.names"
+category = "pattern"
+upstream = "common/src/main/java/org/popcraft/chunky/iterator/PatternType.java:5-16"
+status = "partial"
+weight = 1
+wave = 2
+owner = "W2"
+files = ["src/shape.rs"]
+semantics = ["loop", "concentric", "spiral", "unknown-pattern-error"]
+tests = ["pattern_names_parse_and_list_all"]
+notes = "Subset on purpose: ring, strip, csv, world and region are separate todo rows."
+
+[[feature]]
+id = "iteration.resume"
+category = "iteration"
+upstream = "common/src/main/java/org/popcraft/chunky/iterator/ConcentricChunkIterator.java:22-48"
+status = "done"
+weight = 3
+wave = 2
+owner = "W2"
+files = ["src/shape.rs", "src/task.rs"]
+semantics = ["chunk-index", "same-suffix", "past-end-empty", "snapshot-index"]
+tests = ["resume_from_index_is_deterministic", "resume_past_end_is_empty", "restore_resumes_at_the_saved_index"]
+notes = "Upstream seeks analytically per iterator; here the index is the emitted-chunk count and skipping is linear, which keeps every pattern consistent."
+
+[[feature]]
+id = "iteration.shape_filter"
+category = "iteration"
+upstream = "common/src/main/java/org/popcraft/chunky/GenerationTask.java:172-186"
+status = "done"
+weight = 2
+wave = 2
+owner = "W2"
+files = ["src/shape.rs"]
+semantics = ["only-inside-chunks", "pattern-independent-set", "bounding-complement"]
+tests = ["ring_iterators_skip_chunks_outside_the_shape", "pattern_does_not_change_the_selected_set", "outside_iter_is_the_bounding_set_complement"]
+notes = "Progress counts only scheduled chunks, unlike Chunky which counts filtered-out bounding chunks too."
+
+# ============================================================================
+# 4. Generation task
+# ============================================================================
+
+[[feature]]
+id = "task.start"
+category = "task"
+upstream = "common/src/main/java/org/popcraft/chunky/GenerationTask.java:60-90"
+status = "done"
+weight = 3
+wave = 3
+owner = "W3"
+files = ["src/task.rs", "src/engine.rs"]
+semantics = ["validated-selection", "total-count", "running-state", "one-task-at-a-time"]
+tests = ["start_reports_running_and_totals", "start_command_starts_the_task"]
+notes = "The host owns the runner; the task exposes poll(now, budget)."
+
+[[feature]]
+id = "task.tick_budget"
+category = "task"
+upstream = "common/src/main/java/org/popcraft/chunky/GenerationTask.java:186-260"
+status = "done"
+weight = 3
+wave = 3
+owner = "W3"
+files = ["src/task.rs"]
+semantics = ["budget-per-poll", "no-overshoot", "batch-output", "finished-flag"]
+tests = ["tick_budget_limits_each_batch", "end_to_end_generation_and_commands"]
+notes = "Chunky blocks a worker thread on its semaphore; here the host schedules the returned batch within its own tick budget."
+
+[[feature]]
+id = "task.pause"
+category = "task"
+upstream = "common/src/main/java/org/popcraft/chunky/GenerationTask.java:330-360"
+status = "done"
+weight = 2
+wave = 3
+owner = "W3"
+files = ["src/task.rs"]
+semantics = ["stop-scheduling", "elapsed-freezes", "completed-kept", "resumable"]
+tests = ["paused_task_schedules_nothing", "elapsed_time_freezes_while_paused"]
+notes = "Upstream's stop(false) pauses; a paused task stays in the engine for continue."
+
+[[feature]]
+id = "task.resume"
+category = "task"
+upstream = "common/src/main/java/org/popcraft/chunky/util/TaskLoader.java:1-120"
+status = "done"
+weight = 3
+wave = 3
+owner = "W3"
+files = ["src/task.rs", "src/engine.rs"]
+semantics = ["continue-sequence", "keep-completed", "reject-running", "paused-snapshot-restores-paused"]
+tests = ["resume_continues_the_same_sequence", "pause_continue_and_cancel_commands"]
+notes = "TaskLoader's disk format is host-side; the snapshot carries every field the host needs."
+
+[[feature]]
+id = "task.cancel"
+category = "task"
+upstream = "common/src/main/java/org/popcraft/chunky/GenerationTask.java:340-360"
+status = "done"
+weight = 2
+wave = 3
+owner = "W3"
+files = ["src/task.rs", "src/engine.rs"]
+semantics = ["terminal-state", "completed-kept", "saved-chunks-kept"]
+tests = ["cancel_keeps_completed_chunks", "pause_continue_and_cancel_commands"]
+notes = "Cancellation never deletes generated region data, matching /chunky cancel."
+
+[[feature]]
+id = "task.progress"
+category = "task"
+upstream = "common/src/main/java/org/popcraft/chunky/GenerationTask.java:92-166"
+status = "done"
+weight = 3
+wave = 3
+owner = "W3"
+files = ["src/task.rs", "src/format.rs"]
+semantics = ["percent", "completed-total", "elapsed", "eta", "rate"]
+tests = ["progress_reports_percent_rate_and_eta", "progress_command_reports_and_handles_no_task", "progress_line_keeps_two_decimal_percent"]
+notes = "Percent has two decimals; ETA is only shown while running with a positive rate."
+
+[[feature]]
+id = "task.rate"
+category = "task"
+upstream = "common/src/main/java/org/popcraft/chunky/GenerationTask.java:96-166"
+status = "done"
+weight = 2
+wave = 3
+owner = "W3"
+files = ["src/task.rs"]
+semantics = ["one-second-window", "chunks-per-second", "clock-regression-safe"]
+tests = ["rate_needs_a_full_sample_window", "elapsed_time_freezes_while_paused"]
+notes = "A rate needs a full second of samples; a backwards clock never subtracts elapsed time."
+
+[[feature]]
+id = "task.quiet_silent"
+category = "task"
+upstream = "common/src/main/java/org/popcraft/chunky/command/QuietCommand.java, SilentCommand.java"
+status = "done"
+weight = 1
+wave = 3
+owner = "W3"
+files = ["src/task.rs", "src/engine.rs"]
+semantics = ["quiet-seconds", "silent-toggle", "snapshot-persisted"]
+tests = ["quiet_and_silent_settings_persist", "quiet_and_silent_commands_toggle"]
+notes = "Upstream quiet sets the broadcast interval; silent suppresses progress messages entirely."
+
+[[feature]]
+id = "task.snapshot"
+category = "task"
+upstream = "common/src/main/java/org/popcraft/chunky/util/TaskLoader.java:1-120"
+status = "done"
+weight = 3
+wave = 3
+owner = "W3"
+files = ["src/task.rs"]
+semantics = ["serde-json", "selection", "completed", "elapsed", "state", "settings"]
+tests = ["snapshot_roundtrips_through_json", "snapshot_survives_shutdown_and_restores_position"]
+notes = "Chunky writes its own task file; the snapshot is format-agnostic JSON."
+
+[[feature]]
+id = "task.restore"
+category = "task"
+upstream = "common/src/main/java/org/popcraft/chunky/GenerationTask.java:41-58"
+status = "done"
+weight = 3
+wave = 3
+owner = "W3"
+files = ["src/task.rs", "src/engine.rs"]
+semantics = ["resume-index", "restore-paused", "reject-impossible-index", "preserve-settings"]
+tests = ["restore_resumes_at_the_saved_index", "restore_rejects_an_impossible_index", "restore_rejects_completed_before_the_end", "snapshot_restores_a_paused_task"]
+notes = "A running snapshot always restores paused so a server restart never resumes generation on its own."
+
+# ============================================================================
+# 5. Commands
+# ============================================================================
+
+[[feature]]
+id = "command.parse"
+category = "command"
+upstream = "common/src/main/java/org/popcraft/chunky/command/CommandArguments.java"
+status = "done"
+weight = 2
+wave = 4
+owner = "W4"
+files = ["src/command/parse.rs"]
+semantics = ["root", "subcommand", "positionals", "leading-slash", "case-folding", "empty-error"]
+tests = ["parses_root_and_subcommand", "strips_leading_slash_and_lowercases_subcommand", "bare_root_has_no_subcommand", "empty_input_errors", "keeps_argument_case_and_order"]
+notes = "Chunky commands have no long flags; every argument is positional."
+
+[[feature]]
+id = "command.length"
+category = "command"
+upstream = "common/src/main/java/org/popcraft/chunky/util/Input.java:82-130"
+status = "done"
+weight = 2
+wave = 4
+owner = "W4"
+files = ["src/command/parse.rs"]
+semantics = ["c-16", "r-512", "k-1000", "relative-sign", "reject-garbage"]
+tests = ["length_suffixes_scale", "length_relative_signs", "length_rejects_garbage_and_negatives"]
+notes = "A leading + or - is a relative radius; the suffix is case-insensitive."
+
+[[feature]]
+id = "command.router"
+category = "command"
+upstream = "common/src/main/java/org/popcraft/chunky/command/ChunkyCommand.java"
+status = "done"
+weight = 2
+wave = 4
+owner = "W4"
+files = ["src/command/router.rs", "src/command/mod.rs"]
+semantics = ["alias-table", "help", "unknown-subcommand-help", "one-module-per-family"]
+tests = ["help_lists_usage", "unknown_subcommand_lists_help", "aliases_route_to_their_commands"]
+notes = "Aliases: centre=center, status=progress, resume=continue."
+
+[[feature]]
+id = "command.world"
+category = "command"
+upstream = "common/src/main/java/org/popcraft/chunky/command/WorldCommand.java:20-45"
+status = "done"
+weight = 2
+wave = 4
+owner = "W4"
+files = ["src/engine.rs", "src/command/router.rs"]
+semantics = ["show-world", "set-world", "reject-empty"]
+tests = ["world_command_sets_and_reports"]
+notes = "The host resolves world names; the crate stores the name only."
+
+[[feature]]
+id = "command.shape"
+category = "command"
+upstream = "common/src/main/java/org/popcraft/chunky/command/ShapeCommand.java:15-45"
+status = "done"
+weight = 2
+wave = 4
+owner = "W4"
+files = ["src/command/router.rs", "src/shape.rs"]
+semantics = ["show-shape", "set-shape", "list-all-on-error"]
+tests = ["shape_command_sets_and_reports", "invalid_shape_lists_every_shape"]
+notes = "Lists the seven supported shapes; hexagon/pentagon/oval are todo rows."
+
+[[feature]]
+id = "command.pattern"
+category = "command"
+upstream = "common/src/main/java/org/popcraft/chunky/command/PatternCommand.java:17-60"
+status = "done"
+weight = 1
+wave = 4
+owner = "W4"
+files = ["src/command/router.rs", "src/shape.rs"]
+semantics = ["show-pattern", "set-pattern", "list-all-on-error"]
+tests = ["pattern_command_sets_and_reports"]
+notes = "Only loop, concentric and spiral are accepted."
+
+[[feature]]
+id = "command.center"
+category = "command"
+upstream = "common/src/main/java/org/popcraft/chunky/command/CenterCommand.java:19-52"
+status = "done"
+weight = 2
+wave = 4
+owner = "W4"
+files = ["src/engine.rs", "src/command/router.rs"]
+semantics = ["two-coordinates", "player-position-default", "show-current", "world-limit"]
+tests = ["center_command_sets_and_reports", "center_command_uses_sender_position"]
+notes = "A bare /chunky center uses the sender's position, as upstream does for players."
+
+[[feature]]
+id = "command.radius"
+category = "command"
+upstream = "common/src/main/java/org/popcraft/chunky/command/RadiusCommand.java:19-84"
+status = "done"
+weight = 3
+wave = 4
+owner = "W4"
+files = ["src/engine.rs", "src/command/router.rs"]
+semantics = ["one-or-two-radii", "relative-delta", "suffixes", "switch-square-rectangle", "switch-circle-ellipse", "reject-negative"]
+tests = ["radius_command_sets_and_reports", "radius_command_is_relative_and_suffixed", "radius_command_switches_shape_family", "radius_relative_below_zero_is_rejected"]
+notes = "Equal radii collapse to square/circle; unequal radii promote to rectangle/ellipse, matching upstream."
+
+[[feature]]
+id = "command.start"
+category = "command"
+upstream = "common/src/main/java/org/popcraft/chunky/command/StartCommand.java:25-110"
+status = "done"
+weight = 3
+wave = 4
+owner = "W4"
+files = ["src/engine.rs", "src/command/router.rs"]
+semantics = ["start-current-selection", "optional-world", "optional-shape", "already-running-error"]
+tests = ["start_command_starts_the_task", "start_twice_is_rejected"]
+notes = "Upstream also accepts a full positional selection; here centre and radius have their own commands."
+
+[[feature]]
+id = "command.pause_continue_cancel"
+category = "command"
+upstream = "common/src/main/java/org/popcraft/chunky/command/PauseCommand.java, ContinueCommand.java, CancelCommand.java"
+status = "done"
+weight = 2
+wave = 4
+owner = "W4"
+files = ["src/engine.rs", "src/command/router.rs"]
+semantics = ["pause", "continue", "cancel", "reply-with-percent"]
+tests = ["pause_continue_and_cancel_commands"]
+notes = "Upstream asks for /chunky confirm before cancel; this crate applies it immediately because there is no pending-action queue here."
+
+[[feature]]
+id = "command.progress"
+category = "command"
+upstream = "common/src/main/java/org/popcraft/chunky/command/ProgressCommand.java:18-38"
+status = "done"
+weight = 2
+wave = 4
+owner = "W4"
+files = ["src/command/router.rs", "src/format.rs"]
+semantics = ["no-task", "world", "percent", "rate", "eta", "elapsed", "paused-state"]
+tests = ["progress_command_reports_and_handles_no_task", "progress_line_keeps_two_decimal_percent", "end_to_end_generation_and_commands"]
+notes = "Chunky prints one line per world; this crate has one task, so one block."
+
+[[feature]]
+id = "command.trim"
+category = "command"
+upstream = "common/src/main/java/org/popcraft/chunky/command/TrimCommand.java"
+status = "platform"
+weight = 2
+wave = 4
+owner = "W4"
+files = ["src/engine.rs", "src/command/router.rs", "src/shape.rs"]
+semantics = ["outside-count", "outside-iterator", "host-deletes-region-entries"]
+tests = ["trim_command_counts_the_complement", "trim_plan_is_the_bounding_complement"]
+notes = "Region-file rewriting is host work. The crate returns the outside chunk set and counts so the host can delete without recomputing geometry."
+
+[[feature]]
+id = "command.quiet_silent"
+category = "command"
+upstream = "common/src/main/java/org/popcraft/chunky/command/QuietCommand.java, SilentCommand.java"
+status = "done"
+weight = 1
+wave = 4
+owner = "W4"
+files = ["src/engine.rs", "src/command/router.rs"]
+semantics = ["quiet-seconds", "silent-toggle", "explicit-on-off"]
+tests = ["quiet_and_silent_commands_toggle"]
+notes = "silent accepts on/off/true/false as well as the bare toggle."
+
+# ============================================================================
+# 6. Formatting and engine
+# ============================================================================
+
+[[feature]]
+id = "format.percent"
+category = "format"
+upstream = "common/src/main/java/org/popcraft/chunky/Progress.java"
+status = "done"
+weight = 1
+wave = 4
+owner = "W4"
+files = ["src/format.rs"]
+semantics = ["two-decimals", "zero-and-hundred"]
+tests = ["percent_has_two_decimals"]
+notes = "Used by command replies and progress broadcasts."
+
+[[feature]]
+id = "format.duration"
+category = "format"
+upstream = "common/src/main/java/org/popcraft/chunky/util/Formatting.java"
+status = "done"
+weight = 1
+wave = 4
+owner = "W4"
+files = ["src/format.rs"]
+semantics = ["hours-minutes-seconds", "drop-empty-leading-units"]
+tests = ["duration_drops_empty_leading_units"]
+notes = "Whole seconds; Chunky's ETA is also whole seconds."
+
+[[feature]]
+id = "format.rate"
+category = "format"
+upstream = "common/src/main/java/org/popcraft/chunky/util/Formatting.java"
+status = "done"
+weight = 1
+wave = 4
+owner = "W4"
+files = ["src/format.rs"]
+semantics = ["one-decimal", "chunks-per-second-unit"]
+tests = ["rate_has_one_decimal"]
+notes = "Matches the `chunks/s` unit in progress messages."
+
+[[feature]]
+id = "format.number"
+category = "format"
+upstream = "common/src/main/java/org/popcraft/chunky/util/Formatting.java"
+status = "done"
+weight = 1
+wave = 4
+owner = "W4"
+files = ["src/format.rs"]
+semantics = ["whole-values-without-fraction", "fractions-preserved"]
+tests = ["number_drops_the_fraction_for_whole_values"]
+notes = "Keeps command replies readable (`500`, not `500.0`)."
+
+[[feature]]
+id = "engine.defaults"
+category = "engine"
+upstream = "common/src/main/java/org/popcraft/chunky/Selection.java:14-19"
+status = "done"
+weight = 2
+wave = 4
+owner = "W4"
+files = ["src/engine.rs"]
+semantics = ["default-selection", "no-task", "quiet-zero", "not-silent"]
+tests = ["default_engine_matches_chunky"]
+notes = "The engine owns exactly one active task, the shape Sunrise's /pregen exposes."
+
+[[feature]]
+id = "engine.poll"
+category = "engine"
+upstream = "common/src/main/java/org/popcraft/chunky/GenerationTask.java:186-260"
+status = "done"
+weight = 2
+wave = 4
+owner = "W4"
+files = ["src/engine.rs", "tests/pregen.rs"]
+semantics = ["host-driven-poll", "no-task-error", "full-sequence"]
+tests = ["end_to_end_generation_and_commands"]
+notes = "The harness calls poll once per tick; the task never spawns a thread."
+
+# ============================================================================
+# 7. Explicit gaps (no test may be listed for a todo row)
+# ============================================================================
+
+[[feature]]
+id = "pattern.ring"
+category = "pattern"
+upstream = "common/src/main/java/org/popcraft/chunky/iterator/RingChunkIterator.java"
+status = "todo"
+weight = 2
+wave = 5
+owner = ""
+files = []
+semantics = ["configurable-ring-width", "split", "alternating"]
+tests = []
+notes = "Chunky's default pattern; sunrise-chunky defaults to loop until this lands."
+
+[[feature]]
+id = "pattern.strip_csv_world_region"
+category = "pattern"
+upstream = "common/src/main/java/org/popcraft/chunky/iterator/StripChunkIterator.java, CsvChunkIterator.java, WorldChunkIterator.java, RegionChunkIterator.java"
+status = "todo"
+weight = 2
+wave = 5
+owner = ""
+files = []
+semantics = ["strip-width", "csv-replay", "world-scan", "region-scan"]
+tests = []
+notes = "All four need host region-file or on-disk CSV access, which this transport-agnostic crate deliberately lacks."
+
+[[feature]]
+id = "shape.pentagon_hexagon_oval"
+category = "shape"
+upstream = "common/src/main/java/org/popcraft/chunky/shape/Pentagon.java, Hexagon.java"
+status = "todo"
+weight = 1
+wave = 5
+owner = ""
+files = []
+semantics = ["pentagon", "hexagon", "oval-alias"]
+tests = []
+notes = "The seven shapes required by the task are done; these three are extra upstream shapes."
+
+[[feature]]
+id = "task.thread_scheduler"
+category = "task"
+upstream = "common/src/main/java/org/popcraft/chunky/util/TaskScheduler.java"
+status = "platform"
+weight = 1
+wave = 5
+owner = ""
+files = ["src/engine.rs"]
+semantics = ["host-tick-loop", "no-crate-thread", "batched-poll"]
+tests = ["end_to_end_generation_and_commands"]
+notes = "Upstream runs a dedicated thread and semaphore; here the host's tick loop owns scheduling, which is what Sunshine's /pregen needs."
+
+[[feature]]
+id = "task.autosave_loop"
+category = "task"
+upstream = "common/src/main/java/org/popcraft/chunky/GenerationTask.java:168-184"
+status = "platform"
+weight = 1
+wave = 5
+owner = ""
+files = ["src/task.rs"]
+semantics = ["snapshot-on-timer", "host-writes-file"]
+tests = ["snapshot_survives_shutdown_and_restores_position"]
+notes = "The crate can snapshot at any time; the host chooses the autosave interval and the file location."
