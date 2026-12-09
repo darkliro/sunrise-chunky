@@ -295,10 +295,7 @@ mod tests {
         let mut engine = new_engine();
         let request = parse::parse_with_sender(
             &["chunky".to_owned(), "center".to_owned()],
-            Sender {
-                name: "player".to_owned(),
-                position: Some((32.0, -48.0)),
-            },
+            Sender::player("player", 32.0, -48.0).grant("chunky.command.center"),
         )
         .unwrap();
         engine.dispatch(&request, 0);

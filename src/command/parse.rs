@@ -4,6 +4,8 @@
 //! values accept the same `c` (16), `r` (512) and `k` (1000) suffixes as
 //! `Input.tryDoubleSuffixed`. A leading `+` or `-` marks a relative radius.
 
+use std::collections::BTreeSet;
+
 use crate::{Error, Result};
 
 /// Who ran the command. Players carry a position for a bare `/chunky center`.
@@ -11,6 +13,8 @@ use crate::{Error, Result};
 pub struct Sender {
     pub name: String,
     pub position: Option<(f64, f64)>,
+    pub admin: bool,
+    pub permissions: BTreeSet<String>,
 }
 
 impl Sender {
@@ -18,6 +22,8 @@ impl Sender {
         Self {
             name: "console".to_owned(),
             position: None,
+            admin: true,
+            permissions: BTreeSet::new(),
         }
     }
 
@@ -25,7 +31,23 @@ impl Sender {
         Self {
             name: name.into(),
             position: Some((x, z)),
+            admin: false,
+            permissions: BTreeSet::new(),
         }
+    }
+
+    pub fn grant(mut self, node: impl Into<String>) -> Self {
+        self.permissions.insert(node.into());
+        self
+    }
+
+    /// Whether this sender may run a permission node. Console and admins bypass
+    /// the check; `*` and `chunky.admin` grant every command.
+    pub fn allowed(&self, node: &str) -> bool {
+        self.admin
+            || self.permissions.contains("*")
+            || self.permissions.contains("chunky.admin")
+            || self.permissions.contains(node)
     }
 }
 
@@ -47,6 +69,26 @@ pub struct CommandRequest {
 impl CommandRequest {
     pub fn arg(&self, index: usize) -> Option<&str> {
         self.args.get(index).map(String::as_str)
+    }
+
+    /// The permission node guarding this subcommand.
+    pub fn permission_node(&self) -> &'static str {
+        match self.sub.as_deref() {
+            Some("world") => "chunky.command.world",
+            Some("shape") => "chunky.command.shape",
+            Some("pattern") => "chunky.command.pattern",
+            Some("center" | "centre") => "chunky.command.center",
+            Some("radius") => "chunky.command.radius",
+            Some("start") => "chunky.command.start",
+            Some("pause") => "chunky.command.pause",
+            Some("continue" | "resume") => "chunky.command.continue",
+            Some("cancel") => "chunky.command.cancel",
+            Some("progress" | "status") => "chunky.command.progress",
+            Some("trim") => "chunky.command.trim",
+            Some("quiet") => "chunky.command.quiet",
+            Some("silent") => "chunky.command.silent",
+            _ => "chunky.command.help",
+        }
     }
 }
 
@@ -121,9 +163,13 @@ pub fn parse_length(raw: &str) -> Option<Length> {
     if !value.is_finite() || value < 0.0 {
         return None;
     }
+    let scaled = value * factor;
+    if !scaled.is_finite() {
+        return None;
+    }
     Some(Length {
         relative,
-        value: value * factor,
+        value: scaled,
     })
 }
 
@@ -195,5 +241,42 @@ mod tests {
         assert!(parse_length("soon").is_none());
         assert!(parse_length("10m").is_none());
         assert!(parse_length("10-").is_none());
+    }
+
+    #[test]
+    fn length_rejects_suffix_overflow() {
+        assert!(parse_length("1e308k").is_none());
+        assert!(parse_length("1e308r").is_none());
+        assert!(parse_length("1e308").is_some());
+    }
+
+    #[test]
+    fn permission_nodes_follow_the_canonical_subcommand() {
+        let request = parse(&args(&["chunky", "centre", "1", "2"])).unwrap();
+        assert_eq!(request.permission_node(), "chunky.command.center");
+        let request = parse(&args(&["chunky", "status"])).unwrap();
+        assert_eq!(request.permission_node(), "chunky.command.progress");
+        let request = parse(&args(&["chunky"])).unwrap();
+        assert_eq!(request.permission_node(), "chunky.command.help");
+    }
+
+    #[test]
+    fn senders_check_admin_and_wildcard_grants() {
+        let player = Sender::player("Bob", 0.0, 0.0);
+        assert!(!player.allowed("chunky.command.world"));
+        assert!(
+            player
+                .clone()
+                .grant("chunky.command.world")
+                .allowed("chunky.command.world")
+        );
+        assert!(
+            player
+                .clone()
+                .grant("chunky.admin")
+                .allowed("chunky.command.trim")
+        );
+        assert!(player.grant("*").allowed("chunky.command.start"));
+        assert!(Sender::console().allowed("chunky.command.start"));
     }
 }

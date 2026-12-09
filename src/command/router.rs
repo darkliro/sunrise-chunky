@@ -15,6 +15,11 @@ pub fn dispatch(engine: &mut ChunkyEngine, request: &CommandRequest, now_ms: u64
         .as_deref()
         .unwrap_or("help")
         .to_ascii_lowercase();
+    let node = request.permission_node();
+    if node != "chunky.command.help" && !request.sender.allowed(node) {
+        reply.line(format!("Permission denied: {node}."));
+        return reply;
+    }
     match sub.as_str() {
         "" | "help" => help(&mut reply),
         "world" => world(engine, request, &mut reply),
@@ -432,7 +437,7 @@ fn error_line(reply: &mut CommandReply, error: crate::Error) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::parse;
+    use crate::command::parse::{self, Sender};
 
     fn engine() -> ChunkyEngine {
         ChunkyEngine::new()
@@ -443,6 +448,37 @@ mod tests {
         input.extend(args.iter().map(|arg| (*arg).to_owned()));
         let request = parse::parse(&input).unwrap();
         dispatch(engine, &request, 1_000).lines
+    }
+
+    fn run_as(engine: &mut ChunkyEngine, sender: Sender, args: &[&str]) -> Vec<String> {
+        let mut input = vec!["chunky".to_owned()];
+        input.extend(args.iter().map(|arg| (*arg).to_owned()));
+        let request = parse::parse_with_sender(&input, sender).unwrap();
+        dispatch(engine, &request, 1_000).lines
+    }
+
+    #[test]
+    fn permission_nodes_gate_mutations() {
+        let mut engine = engine();
+        let player = Sender::player("Bob", 0.0, 0.0);
+        let reply = run_as(&mut engine, player.clone(), &["world", "secret"]);
+        assert!(reply[0].contains("Permission denied"), "{reply:?}");
+        assert_eq!(engine.selection().world, "minecraft:overworld");
+
+        let allowed = player.clone().grant("chunky.command.world");
+        let reply = run_as(&mut engine, allowed, &["world", "secret"]);
+        assert!(reply[0].contains("World set"), "{reply:?}");
+        assert_eq!(engine.selection().world, "secret");
+
+        let reply = run_as(
+            &mut engine,
+            player.clone().grant("chunky.admin"),
+            &["radius", "64"],
+        );
+        assert!(reply[0].contains("Radius set"), "{reply:?}");
+        let reply = run_as(&mut engine, player.grant("*"), &["start"]);
+        assert!(reply[0].contains("Started"), "{reply:?}");
+        assert!(run_as(&mut engine, Sender::console(), &["cancel"])[0].contains("Cancelled"));
     }
 
     #[test]
