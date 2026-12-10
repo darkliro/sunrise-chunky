@@ -16,20 +16,23 @@ generates the batches the task returns.
 **Non-goals.** No world, level, region-file or NBT access. No threads: the host
 polls once per tick. No messaging layer, no permission system, no
 `/chunky confirm` pending-action queue. Region trimming is a plan, not a file
-rewrite. The JVM generational shapes (pentagon, hexagon, oval) and the
-CSV/world/region/strip patterns are explicit gaps, not silent aliases.
+rewrite. The CSV/world/region patterns are host-supplied chunk lists, so their
+names are rejected rather than silently aliased.
 
 ## Architecture
 
 - `src/selection.rs` — block-to-chunk conversion, radius rounding, validation,
   and the `Selection -> Area` bridge.
-- `src/shape.rs` — the seven shapes (square, rectangle, circle, ellipse,
-  diamond, star, triangle), the three patterns (loop, concentric, spiral), the
-  filtered iterators, the deterministic resume index, and counts.
+- `src/shape.rs` — the nine shapes (square, rectangle, circle, ellipse,
+  diamond, star, triangle, pentagon, hexagon plus the oval alias), the five
+  geometric patterns (loop, concentric, spiral, ring, strip), the filtered
+  iterators, the deterministic resume index, and counts.
 - `src/task.rs` — `GenerationTask`, `poll(now, budget)`, lifecycle, rate meter,
   progress and `TaskSnapshot`.
 - `src/engine.rs` — `ChunkyEngine`: one selection, one task, trim plan,
   snapshot/restore.
+- `src/sdk_plugin.rs` — SDK binding: tick scheduler, commands, and atomic
+  `task.json` persistence under the plugin data directory.
 - `src/command/{parse,router}.rs` — positional grammar, length suffixes, the
   `/chunky` subcommands and their replies.
 - `src/format.rs` — percent, duration, rate and number formatting.
@@ -38,7 +41,7 @@ CSV/world/region/strip patterns are explicit gaps, not silent aliases.
 
 1. **Chunk-space geometry.** Chunky evaluates shapes in block space at chunk
    centres with a radius of `(2r + 1) * 8` blocks, which is chunk radius
-   `r + 0.5` for the curved shapes. The crate models that directly; the seven
+   `r + 0.5` for the curved shapes. The crate models that directly; the eight
    counts in `chunky_shape_counts_match_upstream` are Chunky's own `ShapeTest`
    values.
 2. **Filtered iteration.** Chunky iterates the bounding box and filters inside
@@ -57,7 +60,9 @@ CSV/world/region/strip patterns are explicit gaps, not silent aliases.
    is not reproduced. The snapshot carries the world and selection so the host
    can key it if it ever needs more.
 7. **Restore is paused.** A running snapshot always restores paused; a server
-   restart must not silently resume generation.
+   restart must not silently resume generation. The SDK plugin writes the
+   snapshot atomically to `task.json` under `ctx.data_dir()` and restores it on
+   enable.
 
 ## Waves
 
@@ -65,7 +70,8 @@ CSV/world/region/strip patterns are explicit gaps, not silent aliases.
 2. Shapes, patterns, counts and resume.
 3. Tick-budgeted task, progress, rate, snapshot/restore.
 4. `/chunky` grammar, router, replies, engine.
-5. Explicit gaps: ring, strip/csv/world/region, pentagon/hexagon/oval.
+5. Remaining shapes and patterns (pentagon, hexagon, oval alias, ring, strip)
+   and SDK data-directory persistence.
 
 ## Verification
 

@@ -42,7 +42,7 @@ pub mod task;
 pub use error::{Error, Result};
 pub use sdk_plugin::ChunkyPlugin;
 pub use selection::Selection;
-pub use shape::{Area, ChunkIter, PatternKind, ShapeKind};
+pub use shape::{Area, ChunkIter, DEFAULT_PATTERN_WIDTH, PatternKind, RingOptions, ShapeKind};
 pub use task::{GenerationTask, PollOutcome, Progress, TaskSnapshot, TaskState};
 
 /// Blocks along one chunk axis in every Minecraft world format.

@@ -9,11 +9,11 @@ pub enum Error {
     InvalidArgument(String),
 
     #[error(
-        "unknown shape '{0}'; expected one of: square, circle, ellipse, rectangle, diamond, star, triangle"
+        "unknown shape '{0}'; expected one of: square, circle, ellipse, rectangle, diamond, star, triangle, pentagon, hexagon"
     )]
     UnknownShape(String),
 
-    #[error("unknown pattern '{0}'; expected one of: loop, concentric, spiral")]
+    #[error("unknown pattern '{0}'; expected one of: loop, concentric, spiral, ring, strip")]
     UnknownPattern(String),
 
     #[error("a generation task is already running for world '{0}'")]

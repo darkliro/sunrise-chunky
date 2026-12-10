@@ -7,21 +7,27 @@ a test named in `PARITY_LEDGER.toml`.
 ## What matches upstream exactly
 
 - **Selection defaults**: world `minecraft:overworld`, centre `0,0`, radius
-  `500` blocks, shape `square`. Pattern defaults differ (see below).
+  `500` blocks, shape `square`, pattern `ring`, matching upstream.
 - **Chunk conversion**: `ceil(radiusBlocks / 16)` chunk radius; centre chunk by
   floor division, so negative coordinates match Minecraft's `block >> 4`.
 - **Shape membership and counts**: square, rectangle, circle, ellipse, diamond,
-  triangle and the five-point star. With the `ShapeTest` selection
+  triangle, pentagon and the five-point star. With the `ShapeTest` selection
   (centre `-500,500`, radii `1000 x 500` blocks) the crate returns
-  `16129, 8255, 12645, 6503, 8065, 8065, 4518`, exactly the upstream test
+  `16129, 8255, 12645, 6503, 8065, 8065, 4518, 9593`, exactly the upstream test
   values. The star's ten-vertex polygon uses the same outer angles
-  (`54..342` degrees) and even-odd inside rule.
+  (`54..342` degrees) and even-odd inside rule; pentagon and hexagon use the
+  same vertices and half-plane rule as upstream, and `oval` parses as `ellipse`.
 - **Loop order**: x outer, z inner, north-to-south.
 - **Concentric order**: centre, then down/left/up/right around each Chebyshev
   ring, starting at `(r, r-1)`.
 - **Spiral order**: upstream's state machine produces the same sequence as
   concentric, verified against a trace of the Java fields; the crate shares
   `RingIter`.
+- **Ring order**: square annuli of width 64 by default, with the upstream
+  split/alternating options; `RingOptions` replaces the `chunky.ring*` system
+  properties.
+- **Strip order**: vertical strips of width 64 by default, with the rectangular
+  shapes using the z radius.
 - **Length suffixes**: `c = 16`, `r = 512`, `k = 1000`, case-insensitive, with a
   leading `+`/`-` marking a relative radius.
 - **Command families and aliases**: world, shape, pattern, centre, radius,
@@ -40,10 +46,10 @@ a test named in `PARITY_LEDGER.toml`.
 | Dedicated generation thread + semaphore | Host calls `poll(now, budget)` once per tick | Sunrise's `/pregen` already batches work in the tick loop |
 | Bounding-box iterator + filter in the task | Iterator yields only selected chunks | Progress counts real work; the selected set is identical |
 | Per-world task map | One task per engine | Sunrise exposes one `/pregen` job |
-| Task file on disk (`TaskLoader`) | `TaskSnapshot` with serde | Host owns the file and autosave interval |
+| Task file on disk (`TaskLoader`) | `task.json` written by the SDK plugin, restored paused | The crate stays format-agnostic; the plugin owns `ctx.data_dir()` |
 | Region-file rewriting in `/chunky trim` | `TrimPlan { inside, outside }` + `OutsideIter` | The crate owns geometry, not world storage |
 | `/chunky confirm` for cancel | Immediate cancel | No pending-action queue at this layer |
-| Pattern default `ring` | Pattern default `loop` | `ring` is an explicit todo row |
+| CSV/world/region chunk sources | Host-supplied lists; names rejected | This crate has no world or file IO |
 
 ## Progress denominator
 
@@ -55,9 +61,8 @@ generated, instead of early.
 
 ## Known gaps
 
-- Patterns `ring`, `strip`, `csv`, `world`, `region` (todo).
-- Shapes `pentagon`, `hexagon`, `oval` alias (todo).
-- Region-file trim deletion and on-disk snapshot writing (platform, host-side).
+- Patterns `csv`, `world`, `region` (platform: the host supplies the chunk list).
+- Region-file trim deletion stays host-side.
 
 ## Verification
 

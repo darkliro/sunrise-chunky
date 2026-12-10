@@ -27,11 +27,13 @@ pub enum ShapeKind {
     Diamond,
     Star,
     Triangle,
+    Pentagon,
+    Hexagon,
 }
 
 impl ShapeKind {
     /// Every supported shape, in the order the command lists them.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Square,
         Self::Circle,
         Self::Ellipse,
@@ -39,6 +41,8 @@ impl ShapeKind {
         Self::Diamond,
         Self::Star,
         Self::Triangle,
+        Self::Pentagon,
+        Self::Hexagon,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -50,6 +54,8 @@ impl ShapeKind {
             Self::Diamond => "diamond",
             Self::Star => "star",
             Self::Triangle => "triangle",
+            Self::Pentagon => "pentagon",
+            Self::Hexagon => "hexagon",
         }
     }
 
@@ -71,6 +77,9 @@ impl FromStr for ShapeKind {
 
     fn from_str(value: &str) -> Result<Self> {
         let normalised = value.trim().to_ascii_lowercase();
+        if normalised == "oval" {
+            return Ok(Self::Ellipse);
+        }
         Self::ALL
             .into_iter()
             .find(|shape| shape.as_str() == normalised)
@@ -89,16 +98,28 @@ pub enum PatternKind {
     /// Spiral from the centre outwards. Upstream's state machine produces the
     /// same sequence as `Concentric`; both share [`RingIter`].
     Spiral,
+    /// Square annuli of configurable width, the Chunky default.
+    Ring,
+    /// Bounding box in vertical strips of configurable width.
+    Strip,
 }
 
 impl PatternKind {
-    pub const ALL: [Self; 3] = [Self::Loop, Self::Concentric, Self::Spiral];
+    pub const ALL: [Self; 5] = [
+        Self::Loop,
+        Self::Concentric,
+        Self::Spiral,
+        Self::Ring,
+        Self::Strip,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Loop => "loop",
             Self::Concentric => "concentric",
             Self::Spiral => "spiral",
+            Self::Ring => "ring",
+            Self::Strip => "strip",
         }
     }
 }
@@ -121,6 +142,35 @@ impl FromStr for PatternKind {
     }
 }
 
+/// Tuning for the `ring` pattern, mirroring Chunky's `chunky.ring*`
+/// system properties. The defaults are Chunky's: width 64, no split, no
+/// alternation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RingOptions {
+    pub width: i32,
+    pub split: bool,
+    pub alternating: bool,
+}
+
+impl RingOptions {
+    pub const fn new(width: i32, split: bool, alternating: bool) -> Self {
+        Self {
+            width: if width < 1 { 1 } else { width },
+            split,
+            alternating,
+        }
+    }
+}
+
+impl Default for RingOptions {
+    fn default() -> Self {
+        Self::new(64, false, false)
+    }
+}
+
+/// Default width for `ring` and `strip`, Chunky's `64`.
+pub const DEFAULT_PATTERN_WIDTH: i32 = 64;
+
 /// A validated, iterable pre-generation area in chunk coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Area {
@@ -129,6 +179,8 @@ pub struct Area {
     center: ChunkPos,
     radius_x: i32,
     radius_z: i32,
+    ring: RingOptions,
+    strip_width: i32,
 }
 
 impl Area {
@@ -150,7 +202,29 @@ impl Area {
             center,
             radius_x,
             radius_z,
+            ring: RingOptions::default(),
+            strip_width: DEFAULT_PATTERN_WIDTH,
         })
+    }
+
+    /// Overrides the `ring` width, split and alternation.
+    pub const fn with_ring_options(mut self, options: RingOptions) -> Self {
+        self.ring = options;
+        self
+    }
+
+    /// Overrides the `strip` width.
+    pub const fn with_strip_width(mut self, width: i32) -> Self {
+        self.strip_width = if width < 1 { 1 } else { width };
+        self
+    }
+
+    pub const fn ring_options(&self) -> RingOptions {
+        self.ring
+    }
+
+    pub const fn strip_width(&self) -> i32 {
+        self.strip_width
     }
 
     pub const fn shape(&self) -> ShapeKind {
@@ -247,6 +321,7 @@ impl Area {
                 total
             }
             ShapeKind::Star => self.iter().count() as u64,
+            ShapeKind::Pentagon | ShapeKind::Hexagon => self.iter().count() as u64,
         }
     }
 
@@ -268,7 +343,11 @@ impl Area {
     pub fn iter(&self) -> ChunkIter {
         match self.pattern {
             PatternKind::Loop => ChunkIter::Loop(LoopIter::new(*self)),
-            PatternKind::Concentric | PatternKind::Spiral => ChunkIter::Ring(RingIter::new(*self)),
+            PatternKind::Concentric | PatternKind::Spiral => {
+                ChunkIter::Concentric(RingIter::new(*self))
+            }
+            PatternKind::Ring => ChunkIter::Ring(RingPatternIter::new(*self)),
+            PatternKind::Strip => ChunkIter::Strip(StripIter::new(*self)),
         }
     }
 
@@ -302,7 +381,8 @@ struct Geometry {
     radius_z: i32,
     rx: f64,
     rz: f64,
-    star: Option<[[f64; 2]; 10]>,
+    polygon: Option<Vec<[f64; 2]>>,
+    convex: bool,
 }
 
 impl Geometry {
@@ -311,14 +391,29 @@ impl Geometry {
         let radius_z = area.radius_z;
         let rx = f64::from(radius_x) + 0.5;
         let rz = f64::from(radius_z) + 0.5;
-        let star = (area.shape == ShapeKind::Star).then(|| star_vertices(rx));
+        let (polygon, convex) = match area.shape {
+            ShapeKind::Star => (Some(star_vertices(rx)), false),
+            ShapeKind::Pentagon => (
+                Some(polygon_vertices(rx, &[54.0, 126.0, 198.0, 270.0, 342.0])),
+                true,
+            ),
+            ShapeKind::Hexagon => (
+                Some(polygon_vertices(
+                    rx,
+                    &[60.0, 120.0, 180.0, 240.0, 300.0, 360.0],
+                )),
+                true,
+            ),
+            _ => (None, false),
+        };
         Self {
             shape: area.shape,
             radius_x,
             radius_z,
             rx,
             rz,
-            star,
+            polygon,
+            convex,
         }
     }
 
@@ -345,22 +440,47 @@ impl Geometry {
                 dz < self.rx && dz > -2.0 * dx - self.rx && dz > 2.0 * dx - self.rx
             }
             ShapeKind::Star => self
-                .star
-                .is_some_and(|points| point_in_polygon(dx as f64, dz as f64, &points)),
+                .polygon
+                .as_deref()
+                .is_some_and(|points| point_in_polygon(dx as f64, dz as f64, points)),
+            ShapeKind::Pentagon | ShapeKind::Hexagon => self
+                .polygon
+                .as_deref()
+                .is_some_and(|points| self.convex && inside_convex(dx as f64, dz as f64, points)),
         }
     }
 }
 
+/// The vertices of a regular polygon at `radius`, one per angle in degrees.
+fn polygon_vertices(radius: f64, degrees: &[f64]) -> Vec<[f64; 2]> {
+    degrees
+        .iter()
+        .map(|degrees| {
+            let angle = degrees.to_radians();
+            [radius * angle.cos(), radius * angle.sin()]
+        })
+        .collect()
+}
+
+/// Chunky's `insideLine` half-plane test applied to every polygon edge.
+fn inside_convex(x: f64, z: f64, points: &[[f64; 2]]) -> bool {
+    (0..points.len()).all(|index| {
+        let [ax, az] = points[index];
+        let [bx, bz] = points[(index + 1) % points.len()];
+        (bx - ax) * (z - az) > (bz - az) * (x - ax)
+    })
+}
+
 /// The ten vertices of Chunky's five-point star, outer radius `radius`.
-fn star_vertices(radius: f64) -> [[f64; 2]; 10] {
+fn star_vertices(radius: f64) -> Vec<[f64; 2]> {
     const OUTER_DEGREES: [f64; 5] = [54.0, 126.0, 198.0, 270.0, 342.0];
     let inner = radius * 18.0_f64.to_radians().sin() / 54.0_f64.to_radians().sin();
-    let mut points = [[0.0_f64; 2]; 10];
-    for (index, degrees) in OUTER_DEGREES.into_iter().enumerate() {
+    let mut points = Vec::with_capacity(10);
+    for degrees in OUTER_DEGREES {
         let outer_angle = degrees.to_radians();
         let inner_angle = (degrees + 36.0).to_radians();
-        points[index * 2] = [radius * outer_angle.cos(), radius * outer_angle.sin()];
-        points[index * 2 + 1] = [inner * inner_angle.cos(), inner * inner_angle.sin()];
+        points.push([radius * outer_angle.cos(), radius * outer_angle.sin()]);
+        points.push([inner * inner_angle.cos(), inner * inner_angle.sin()]);
     }
     points
 }
@@ -516,11 +636,224 @@ fn ring_offset(ring: i32, step: u32) -> (i32, i32) {
     }
 }
 
+/// `ring` ordering: square annuli of growing width from the centre.
+///
+/// Port of Chunky's `RingChunkIterator`; the default width is 64 chunks, which
+/// matches its `chunky.ringWidth` default. Positions outside the shape are
+/// skipped, keeping the selected set independent of the pattern.
+#[derive(Debug, Clone)]
+pub struct RingPatternIter {
+    geometry: Geometry,
+    center: ChunkPos,
+    radius: i32,
+    ring: i32,
+    options: RingOptions,
+    progress: Option<RingProgress>,
+    done: bool,
+}
+
+impl RingPatternIter {
+    fn new(area: Area) -> Self {
+        let (bx, bz) = area.bounds();
+        Self {
+            geometry: Geometry::new(&area),
+            center: area.center,
+            radius: bx.max(bz),
+            ring: 0,
+            options: area.ring,
+            progress: None,
+            done: false,
+        }
+    }
+
+    fn next_progress(&mut self) -> Option<RingProgress> {
+        let center_radius = (self.options.width - 1) / 2;
+        let inner = if self.ring == 0 {
+            -1
+        } else {
+            center_radius + (self.ring - 1) * self.options.width
+        };
+        if inner >= self.radius {
+            self.done = true;
+            return None;
+        }
+        let outer = (center_radius + self.ring * self.options.width).min(self.radius);
+        let progress = RingProgress::new(self.ring, inner, outer, self.options);
+        self.ring += 1;
+        Some(progress)
+    }
+}
+
+impl Iterator for RingPatternIter {
+    type Item = ChunkPos;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let progress = match self.progress.as_mut() {
+                Some(progress) => progress,
+                None if self.done => return None,
+                None => {
+                    self.progress = self.next_progress();
+                    self.progress.as_ref()?;
+                    continue;
+                }
+            };
+            while let Some((dx, dz)) = progress.next_offset() {
+                if self.geometry.contains(i64::from(dx), i64::from(dz)) {
+                    return Some(ChunkPos::new(self.center.x + dx, self.center.z + dz));
+                }
+            }
+            self.progress = None;
+        }
+    }
+}
+
+/// One square annulus of the `ring` pattern.
+#[derive(Debug, Clone)]
+struct RingProgress {
+    split: bool,
+    alternate: bool,
+    inner: i32,
+    outer: i32,
+    length: i64,
+    side: i64,
+    first_side_chunks: i64,
+    total: i64,
+    current: i64,
+}
+
+impl RingProgress {
+    fn new(ring: i32, inner: i32, outer: i32, options: RingOptions) -> Self {
+        let side = 2 * i64::from(outer) + 1;
+        let length = i64::from(outer - inner);
+        let inner_side = if inner < 0 {
+            0
+        } else {
+            2 * i64::from(inner) + 1
+        };
+        Self {
+            split: options.split,
+            alternate: options.alternating && ring % 2 == 1,
+            inner,
+            outer,
+            length,
+            side,
+            first_side_chunks: side * length,
+            total: side * side - inner_side * inner_side,
+            current: 0,
+        }
+    }
+
+    fn next_offset(&mut self) -> Option<(i32, i32)> {
+        if self.current >= self.total {
+            return None;
+        }
+        let current = self.current;
+        let (dx, dz) = if self.inner < 0 {
+            (
+                (current % self.side - i64::from(self.outer)) as i32,
+                (current / self.side - i64::from(self.outer)) as i32,
+            )
+        } else {
+            let mirrored = if self.split {
+                current % 2 != 0
+            } else {
+                current >= self.total / 2
+            };
+            let step = if self.split {
+                current / 2
+            } else if mirrored {
+                current - self.total / 2
+            } else {
+                current
+            };
+            let sign = if mirrored { -1 } else { 1 };
+            if step < self.first_side_chunks {
+                (
+                    sign * ((step / self.length) as i32 - self.outer),
+                    sign * (-self.inner - 1 - (step % self.length) as i32),
+                )
+            } else {
+                let turn = step - self.first_side_chunks;
+                (
+                    sign * (self.inner + 1 + (turn % self.length) as i32),
+                    sign * ((turn / self.length) as i32 - self.inner),
+                )
+            }
+        };
+        self.current += 1;
+        if self.alternate {
+            Some((dz, dx))
+        } else {
+            Some((dx, dz))
+        }
+    }
+}
+
+/// `strip` ordering: the bounding box in vertical strips of configurable width.
+///
+/// Port of Chunky's `StripChunkIterator`, default width 64 chunks.
+#[derive(Debug, Clone)]
+pub struct StripIter {
+    geometry: Geometry,
+    center: ChunkPos,
+    width: i32,
+    min_x: i32,
+    min_z: i32,
+    size_x: i64,
+    size_z: i64,
+    total: i64,
+    current: i64,
+}
+
+impl StripIter {
+    fn new(area: Area) -> Self {
+        let (bx, bz) = area.bounds();
+        let size_x = 2 * i64::from(bx) + 1;
+        let size_z = 2 * i64::from(bz) + 1;
+        Self {
+            geometry: Geometry::new(&area),
+            center: area.center,
+            width: area.strip_width,
+            min_x: area.center.x - bx,
+            min_z: area.center.z - bz,
+            size_x,
+            size_z,
+            total: size_x * size_z,
+            current: 0,
+        }
+    }
+}
+
+impl Iterator for StripIter {
+    type Item = ChunkPos;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.current < self.total {
+            let strip_size = i64::from(self.width) * self.size_z;
+            let strip_x = self.current / strip_size * i64::from(self.width);
+            let offset = self.current % strip_size;
+            let current_width = i64::from(self.width).min(self.size_x - strip_x);
+            let x = i64::from(self.min_x) + strip_x + offset % current_width;
+            let z = i64::from(self.min_z) + offset / current_width;
+            self.current += 1;
+            let dx = x - i64::from(self.center.x);
+            let dz = z - i64::from(self.center.z);
+            if self.geometry.contains(dx, dz) {
+                return Some(ChunkPos::new(x as i32, z as i32));
+            }
+        }
+        None
+    }
+}
+
 /// Either ordering, as returned by [`Area::iter`].
 #[derive(Debug, Clone)]
 pub enum ChunkIter {
     Loop(LoopIter),
-    Ring(RingIter),
+    Concentric(RingIter),
+    Ring(RingPatternIter),
+    Strip(StripIter),
 }
 
 impl Iterator for ChunkIter {
@@ -529,7 +862,9 @@ impl Iterator for ChunkIter {
     fn next(&mut self) -> Option<Self::Item> {
         match self {
             Self::Loop(iter) => iter.next(),
+            Self::Concentric(iter) => iter.next(),
             Self::Ring(iter) => iter.next(),
+            Self::Strip(iter) => iter.next(),
         }
     }
 }
@@ -604,11 +939,17 @@ mod tests {
             assert_eq!(shape.as_str().parse::<ShapeKind>().unwrap(), shape);
         }
         assert_eq!("SQUARE".parse::<ShapeKind>().unwrap(), ShapeKind::Square);
+        assert_eq!("hexagon".parse::<ShapeKind>().unwrap(), ShapeKind::Hexagon);
+        assert_eq!(
+            "pentagon".parse::<ShapeKind>().unwrap(),
+            ShapeKind::Pentagon
+        );
+        assert_eq!("oval".parse::<ShapeKind>().unwrap(), ShapeKind::Ellipse);
         assert!(matches!(
-            "hexagon".parse::<ShapeKind>(),
+            "octagon".parse::<ShapeKind>(),
             Err(Error::UnknownShape(_))
         ));
-        assert_eq!(ShapeKind::ALL.len(), 7);
+        assert_eq!(ShapeKind::ALL.len(), 9);
     }
 
     #[test]
@@ -616,10 +957,13 @@ mod tests {
         for pattern in PatternKind::ALL {
             assert_eq!(pattern.as_str().parse::<PatternKind>().unwrap(), pattern);
         }
+        assert_eq!("ring".parse::<PatternKind>().unwrap(), PatternKind::Ring);
+        assert_eq!("strip".parse::<PatternKind>().unwrap(), PatternKind::Strip);
         assert!(matches!(
-            "ring".parse::<PatternKind>(),
+            "csv".parse::<PatternKind>(),
             Err(Error::UnknownPattern(_))
         ));
+        assert_eq!(PatternKind::ALL.len(), 5);
     }
 
     #[test]
@@ -634,6 +978,7 @@ mod tests {
             (ShapeKind::Star, 4518),
             (ShapeKind::Rectangle, 8255),
             (ShapeKind::Ellipse, 6503),
+            (ShapeKind::Pentagon, 9593),
         ];
         for (shape, count) in expected {
             assert_eq!(
@@ -697,6 +1042,20 @@ mod tests {
     }
 
     #[test]
+    fn pentagon_and_hexagon_are_polygons_with_a_flat_base() {
+        let pentagon = make_area(ShapeKind::Pentagon, PatternKind::Loop, 8, 8);
+        assert!(pentagon.contains(ChunkPos::ORIGIN));
+        assert!(pentagon.contains(ChunkPos::new(0, -8)));
+        assert!(!pentagon.contains(ChunkPos::new(0, 8)));
+
+        let hexagon = make_area(ShapeKind::Hexagon, PatternKind::Loop, 8, 8);
+        assert!(hexagon.contains(ChunkPos::ORIGIN));
+        assert!(hexagon.contains(ChunkPos::new(8, 0)));
+        assert!(hexagon.contains(ChunkPos::new(-8, 0)));
+        assert!(!hexagon.contains(ChunkPos::new(8, 8)));
+    }
+
+    #[test]
     fn loop_walks_columns_with_z_inside() {
         let area = make_area(ShapeKind::Square, PatternKind::Loop, 1, 1);
         let coords: Vec<_> = area.iter().collect();
@@ -743,6 +1102,68 @@ mod tests {
         let spiral: Vec<_> = spiral.iter().collect();
         let concentric: Vec<_> = concentric.iter().collect();
         assert_eq!(spiral, concentric);
+    }
+
+    #[test]
+    fn ring_groups_the_bounding_box_into_annuli() {
+        let area = make_area(ShapeKind::Square, PatternKind::Ring, 3, 3)
+            .with_ring_options(RingOptions::new(3, false, false));
+        let coords: Vec<_> = area.iter().take(9).collect();
+        assert_eq!(
+            coords,
+            vec![
+                ChunkPos::new(-1, -1),
+                ChunkPos::new(0, -1),
+                ChunkPos::new(1, -1),
+                ChunkPos::new(-1, 0),
+                ChunkPos::new(0, 0),
+                ChunkPos::new(1, 0),
+                ChunkPos::new(-1, 1),
+                ChunkPos::new(0, 1),
+                ChunkPos::new(1, 1),
+            ]
+        );
+        assert_eq!(area.iter().count() as u64, area.count());
+    }
+
+    #[test]
+    fn ring_split_and_alternating_keep_the_selected_set() {
+        let base = make_area(ShapeKind::Circle, PatternKind::Ring, 6, 6);
+        let mut expected: Vec<_> = base.iter().collect();
+        expected.sort_unstable();
+        for options in [
+            RingOptions::new(2, true, false),
+            RingOptions::new(2, false, true),
+            RingOptions::new(2, true, true),
+        ] {
+            let area = base.with_ring_options(options);
+            let mut coords: Vec<_> = area.iter().collect();
+            coords.sort_unstable();
+            assert_eq!(coords, expected, "{options:?}");
+        }
+    }
+
+    #[test]
+    fn strip_walks_columns_of_the_requested_width() {
+        let area = make_area(ShapeKind::Square, PatternKind::Strip, 2, 2).with_strip_width(2);
+        let coords: Vec<_> = area.iter().take(4).collect();
+        assert_eq!(
+            coords,
+            vec![
+                ChunkPos::new(-2, -2),
+                ChunkPos::new(-1, -2),
+                ChunkPos::new(-2, -1),
+                ChunkPos::new(-1, -1),
+            ]
+        );
+        assert_eq!(area.iter().count() as u64, area.count());
+    }
+
+    #[test]
+    fn ring_width_below_one_is_clamped() {
+        assert_eq!(RingOptions::new(0, false, false).width, 1);
+        let area = make_area(ShapeKind::Square, PatternKind::Strip, 2, 2).with_strip_width(0);
+        assert_eq!(area.strip_width(), 1);
     }
 
     #[test]

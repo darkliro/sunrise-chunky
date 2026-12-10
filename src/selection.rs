@@ -36,7 +36,7 @@ impl Default for Selection {
         Self {
             world: DEFAULT_WORLD.to_owned(),
             shape: ShapeKind::Square,
-            pattern: PatternKind::Loop,
+            pattern: PatternKind::Ring,
             center_x: DEFAULT_CENTER,
             center_z: DEFAULT_CENTER,
             radius_x: DEFAULT_RADIUS,
@@ -121,7 +121,7 @@ mod tests {
         let selection = Selection::default();
         assert_eq!(selection.world, DEFAULT_WORLD);
         assert_eq!(selection.shape, ShapeKind::Square);
-        assert_eq!(selection.pattern, PatternKind::Loop);
+        assert_eq!(selection.pattern, PatternKind::Ring);
         assert_eq!((selection.center_x, selection.center_z), (0.0, 0.0));
         assert_eq!((selection.radius_x, selection.radius_z), (500.0, 500.0));
     }

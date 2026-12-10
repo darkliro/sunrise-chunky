@@ -47,11 +47,11 @@ fn help(reply: &mut CommandReply) {
     reply.line(USAGE);
     reply.line("  world [name]             show or set the target world");
     reply.line(
-        "  shape [name]             square, circle, ellipse, rectangle, diamond, star, triangle",
+        "  shape [name]             square, circle, ellipse, rectangle, diamond, star, triangle, pentagon, hexagon",
     );
     reply.line("  center [x z]             set the centre in blocks (default: the sender)");
     reply.line("  radius [r] | [rx rz]     radii in blocks; +/- is relative, c/r/k suffixes");
-    reply.line("  pattern [name]           loop, concentric, spiral");
+    reply.line("  pattern [name]           loop, concentric, spiral, ring, strip");
     reply.line("  start [world] [shape]    start pre-generating the selection");
     reply.line("  pause | continue | cancel");
     reply.line("  progress                 chunks done, rate and ETA");
@@ -501,9 +501,11 @@ mod tests {
     #[test]
     fn invalid_shape_lists_every_shape() {
         let mut engine = engine();
-        let reply = run(&mut engine, &["shape", "hexagon"]);
+        let reply = run(&mut engine, &["shape", "octagon"]);
         assert!(reply[0].contains("unknown shape"), "{reply:?}");
         assert!(reply[0].contains("triangle"));
+        assert!(reply[0].contains("hexagon"));
+        assert!(reply[0].contains("pentagon"));
     }
 
     #[test]

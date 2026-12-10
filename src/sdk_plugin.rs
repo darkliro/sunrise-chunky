@@ -1,13 +1,15 @@
 //! `sunrise-plugin-sdk` v3.5.0 host binding for the Chunky engine.
 
 use std::collections::BTreeSet;
+use std::fs;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sunrise_plugin_sdk::folia::FoliaTaskId;
 use sunrise_plugin_sdk::prelude::{
     ApiVersion, ArgSpec, ArgumentType, CommandActor, CommandResult, CommandSpec,
-    PermissionProvider, Plugin, PluginContext, PluginMeta, SdkResult,
+    PermissionProvider, Plugin, PluginContext, PluginMeta, SdkError, SdkResult,
 };
 
 use crate::Selection;
@@ -15,10 +17,13 @@ use crate::command::CommandReply;
 use crate::command::parse::{CommandRequest, Sender};
 use crate::command::parse_with_sender;
 use crate::engine::ChunkyEngine;
-use crate::task::{PollOutcome, Progress, TaskState};
+use crate::task::{PollOutcome, Progress, TaskSnapshot, TaskState};
 
 /// The plugin manifest name used by the SDK manager.
 pub const PLUGIN_NAME: &str = "sunrise-chunky";
+
+/// Snapshot file name inside the plugin's data directory.
+pub const SNAPSHOT_FILE: &str = "task.json";
 
 /// Chunks handed to the host per Folia tick; the host generates the batch.
 const TICK_CHUNK_BUDGET: u32 = 8;
@@ -44,17 +49,65 @@ const PERMISSION_NODES: &[&str] = &[
 /// Thread-safe facade over [`ChunkyEngine`], shared with the command handler.
 pub struct ChunkySdkService {
     engine: Mutex<ChunkyEngine>,
+    data_dir: Mutex<Option<PathBuf>>,
 }
 
 impl ChunkySdkService {
     pub fn new() -> Self {
         Self {
             engine: Mutex::new(ChunkyEngine::new()),
+            data_dir: Mutex::new(None),
         }
     }
 
     fn lock(&self) -> MutexGuard<'_, ChunkyEngine> {
         self.engine.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn data_dir(&self) -> MutexGuard<'_, Option<PathBuf>> {
+        self.data_dir.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Points the service at the plugin data directory and restores any saved
+    /// task snapshot. A restored task always starts paused.
+    pub fn set_data_dir(&self, dir: PathBuf) -> SdkResult<()> {
+        let path = dir.join(SNAPSHOT_FILE);
+        if path.is_file() {
+            let bytes = fs::read(&path).map_err(|error| snapshot_error("read", &path, error))?;
+            let snapshot: TaskSnapshot = serde_json::from_slice(&bytes)
+                .map_err(|error| snapshot_error("parse", &path, error))?;
+            self.lock()
+                .restore_task(snapshot)
+                .map_err(|error| snapshot_error("restore", &path, error))?;
+        }
+        *self.data_dir() = Some(dir);
+        Ok(())
+    }
+
+    /// Writes the current task snapshot, or removes it when no resumable task
+    /// exists. The write is atomic: temporary file, then rename.
+    fn persist(&self, now_ms: u64) -> SdkResult<()> {
+        let Some(dir) = self.data_dir().clone() else {
+            return Ok(());
+        };
+        let path = dir.join(SNAPSHOT_FILE);
+        let snapshot = self
+            .lock()
+            .snapshot(now_ms)
+            .filter(|snapshot| !snapshot.state.is_terminal());
+        let Some(snapshot) = snapshot else {
+            return match fs::remove_file(&path) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(snapshot_error("remove", &path, error)),
+            };
+        };
+        fs::create_dir_all(&dir).map_err(|error| snapshot_error("create", &dir, error))?;
+        let temp_path = dir.join(format!("{SNAPSHOT_FILE}.tmp"));
+        let bytes = serde_json::to_vec_pretty(&snapshot)
+            .map_err(|error| snapshot_error("serialize", &path, error))?;
+        fs::write(&temp_path, bytes).map_err(|error| snapshot_error("write", &temp_path, error))?;
+        fs::rename(&temp_path, &path).map_err(|error| snapshot_error("rename", &path, error))
     }
 
     /// The current selection.
@@ -72,9 +125,14 @@ impl ChunkySdkService {
         self.lock().task().is_some()
     }
 
-    /// Advances a running task by at most one tick's chunk budget.
+    /// Advances a running task by at most one tick's chunk budget. The
+    /// snapshot is removed once the task completes.
     pub fn tick(&self, now_ms: u64) -> Option<PollOutcome> {
-        self.lock().poll(now_ms, TICK_CHUNK_BUDGET).ok()
+        let outcome = self.lock().poll(now_ms, TICK_CHUNK_BUDGET).ok();
+        if outcome.as_ref().is_some_and(|outcome| outcome.finished) {
+            let _ = self.persist(now_ms);
+        }
+        outcome
     }
 
     /// The current task's progress, if one has been started.
@@ -82,20 +140,23 @@ impl ChunkySdkService {
         self.lock().task().map(|task| task.progress_at(now_ms()))
     }
 
-    /// Routes one parsed request against the engine.
+    /// Routes one parsed request against the engine and saves the task snapshot
+    /// when the request changed task lifecycle or settings.
     pub fn dispatch(&self, request: &CommandRequest, now_ms: u64) -> CommandReply {
-        self.lock().dispatch(request, now_ms)
+        let mut reply = self.lock().dispatch(request, now_ms);
+        if changes_task(request)
+            && let Err(error) = self.persist(now_ms)
+        {
+            reply.line(format!("Warning: could not save task snapshot: {error}"));
+        }
+        reply
     }
 
-    /// Cancels a running or paused task; completed tasks are already terminal.
-    pub fn shutdown(&self) {
-        let mut engine = self.lock();
-        let active = engine
-            .task()
-            .is_some_and(|task| !task.state().is_terminal());
-        if active {
-            let _ = engine.cancel_task(now_ms());
-        }
+    /// Pauses a running task and saves it so `/chunky continue` survives a
+    /// restart. Completed and cancelled tasks leave no snapshot behind.
+    pub fn shutdown(&self, now_ms: u64) -> SdkResult<()> {
+        let _ = self.lock().pause_task(now_ms);
+        self.persist(now_ms)
     }
 }
 
@@ -143,6 +204,7 @@ impl Plugin for ChunkyPlugin {
     }
 
     fn on_enable(&mut self, ctx: &mut PluginContext<'_>) -> SdkResult<()> {
+        self.service.set_data_dir(ctx.data_dir())?;
         ctx.register_service(Arc::clone(&self.service))?;
         let service = Arc::clone(&self.service);
         let owner = ctx.folia_owner();
@@ -163,9 +225,22 @@ impl Plugin for ChunkyPlugin {
             let owner = ctx.folia_owner();
             let _ = ctx.server().global_scheduler_mut().cancel(owner, id);
         }
-        self.service.shutdown();
-        Ok(())
+        self.service.shutdown(now_ms())
     }
+}
+
+fn changes_task(request: &CommandRequest) -> bool {
+    matches!(
+        request.sub.as_deref(),
+        Some("start" | "pause" | "continue" | "resume" | "cancel" | "quiet" | "silent")
+    )
+}
+
+fn snapshot_error(action: &str, path: &std::path::Path, error: impl std::fmt::Display) -> SdkError {
+    SdkError::PluginError(format!(
+        "failed to {action} chunky snapshot at {}: {error}",
+        path.display()
+    ))
 }
 
 fn register_commands(ctx: &mut PluginContext<'_>, service: Arc<ChunkySdkService>) -> SdkResult<()> {

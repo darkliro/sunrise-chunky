@@ -33,7 +33,7 @@ owner = "W1"
 files = ["src/selection.rs"]
 semantics = ["world-overworld", "center-0-0", "radius-500", "shape-square", "pattern-default"]
 tests = ["defaults_match_chunky", "default_engine_matches_chunky"]
-notes = "Pattern default in upstream is ring, which is a todo row here; sunrise-chunky defaults to loop until ring lands."
+notes = "Pattern default is ring, matching upstream; the crate also supports loop, concentric, spiral and strip."
 
 [[feature]]
 id = "selection.center_chunk"
@@ -242,14 +242,14 @@ notes = "Upstream's spiral state machine emits the same ring order as concentric
 id = "pattern.names"
 category = "pattern"
 upstream = "common/src/main/java/org/popcraft/chunky/iterator/PatternType.java:5-16"
-status = "partial"
+status = "done"
 weight = 1
 wave = 2
 owner = "W2"
 files = ["src/shape.rs"]
-semantics = ["loop", "concentric", "spiral", "unknown-pattern-error"]
+semantics = ["loop", "concentric", "spiral", "ring", "strip", "unknown-pattern-error"]
 tests = ["pattern_names_parse_and_list_all"]
-notes = "Subset on purpose: ring, strip, csv, world and region are separate todo rows."
+notes = "Csv, world and region are host-supplied chunk lists and are rejected by name; every geometric pattern parses."
 
 [[feature]]
 id = "iteration.resume"
@@ -478,7 +478,7 @@ owner = "W4"
 files = ["src/command/router.rs", "src/shape.rs"]
 semantics = ["show-shape", "set-shape", "list-all-on-error"]
 tests = ["shape_command_sets_and_reports", "invalid_shape_lists_every_shape"]
-notes = "Lists the seven supported shapes; hexagon/pentagon/oval are todo rows."
+notes = "Lists the nine supported shapes plus the oval alias to ellipse, matching ShapeType.all plus ShapeFactory."
 
 [[feature]]
 id = "command.pattern"
@@ -491,7 +491,7 @@ owner = "W4"
 files = ["src/command/router.rs", "src/shape.rs"]
 semantics = ["show-pattern", "set-pattern", "list-all-on-error"]
 tests = ["pattern_command_sets_and_reports"]
-notes = "Only loop, concentric and spiral are accepted."
+notes = "Accepts the five geometric patterns; csv/world/region are host-supplied and rejected explicitly."
 
 [[feature]]
 id = "command.center"
@@ -674,40 +674,53 @@ notes = "The harness calls poll once per tick; the task never spawns a thread."
 id = "pattern.ring"
 category = "pattern"
 upstream = "common/src/main/java/org/popcraft/chunky/iterator/RingChunkIterator.java"
-status = "todo"
+status = "done"
 weight = 2
 wave = 5
-owner = ""
-files = []
-semantics = ["configurable-ring-width", "split", "alternating"]
-tests = []
-notes = "Chunky's default pattern; sunrise-chunky defaults to loop until this lands."
+owner = "W2"
+files = ["src/shape.rs"]
+semantics = ["configurable-ring-width", "split", "alternating", "default-width-64"]
+tests = ["ring_groups_the_bounding_box_into_annuli", "ring_split_and_alternating_keep_the_selected_set", "resume_from_index_is_deterministic"]
+notes = "Chunky's default pattern and now the crate's. RingOptions mirrors the chunky.ring* system properties; the shape filter still owns the selected set."
 
 [[feature]]
-id = "pattern.strip_csv_world_region"
+id = "pattern.strip"
 category = "pattern"
-upstream = "common/src/main/java/org/popcraft/chunky/iterator/StripChunkIterator.java, CsvChunkIterator.java, WorldChunkIterator.java, RegionChunkIterator.java"
-status = "todo"
-weight = 2
+upstream = "common/src/main/java/org/popcraft/chunky/iterator/StripChunkIterator.java"
+status = "done"
+weight = 1
 wave = 5
-owner = ""
-files = []
-semantics = ["strip-width", "csv-replay", "world-scan", "region-scan"]
-tests = []
-notes = "All four need host region-file or on-disk CSV access, which this transport-agnostic crate deliberately lacks."
+owner = "W2"
+files = ["src/shape.rs"]
+semantics = ["strip-width", "rectangular-z-extent", "default-width-64"]
+tests = ["strip_walks_columns_of_the_requested_width", "pattern_does_not_change_the_selected_set"]
+notes = "Strip width is an Area knob with Chunky's 64 default; filtering keeps the generated set identical to every other pattern."
 
 [[feature]]
-id = "shape.pentagon_hexagon_oval"
-category = "shape"
-upstream = "common/src/main/java/org/popcraft/chunky/shape/Pentagon.java, Hexagon.java"
-status = "todo"
+id = "pattern.csv_world_region"
+category = "pattern"
+upstream = "common/src/main/java/org/popcraft/chunky/iterator/CsvChunkIterator.java, WorldChunkIterator.java, RegionChunkIterator.java"
+status = "platform"
 weight = 1
 wave = 5
 owner = ""
 files = []
-semantics = ["pentagon", "hexagon", "oval-alias"]
-tests = []
-notes = "The seven shapes required by the task are done; these three are extra upstream shapes."
+semantics = ["host-resolves-csv-file", "host-scans-world-regions", "crate-rejects-name"]
+tests = ["pattern_names_parse_and_list_all"]
+notes = "Upstream builds its chunk list from a CSV file or region files. This transport-agnostic crate has no world IO, so the host owns those scans and the names are rejected rather than silently aliased to a geometric pattern."
+
+[[feature]]
+id = "shape.pentagon_hexagon_oval"
+category = "shape"
+upstream = "common/src/main/java/org/popcraft/chunky/shape/Pentagon.java, Hexagon.java, ShapeFactory.java"
+status = "done"
+weight = 1
+wave = 5
+owner = "W2"
+files = ["src/shape.rs"]
+semantics = ["pentagon", "hexagon", "oval-alias", "inside-line-half-planes"]
+tests = ["chunky_shape_counts_match_upstream", "pentagon_and_hexagon_are_polygons_with_a_flat_base", "shape_names_parse_and_list_all", "count_matches_iteration_for_every_shape"]
+notes = "Pentagon matches Chunky's ShapeTest count of 9593; hexagon uses the same 60-degree vertices and half-plane rule, and oval parses as the ellipse alias."
 
 [[feature]]
 id = "task.thread_scheduler"
@@ -723,14 +736,14 @@ tests = ["end_to_end_generation_and_commands"]
 notes = "Upstream runs a dedicated thread and semaphore; here the host's tick loop owns scheduling, which is what Sunshine's /pregen needs."
 
 [[feature]]
-id = "task.autosave_loop"
+id = "task.snapshot_persistence"
 category = "task"
-upstream = "common/src/main/java/org/popcraft/chunky/GenerationTask.java:168-184"
-status = "platform"
-weight = 1
+upstream = "common/src/main/java/org/popcraft/chunky/util/TaskLoader.java:1-120, GenerationTask.java:168-184"
+status = "done"
+weight = 2
 wave = 5
-owner = ""
-files = ["src/task.rs"]
-semantics = ["snapshot-on-timer", "host-writes-file"]
-tests = ["snapshot_survives_shutdown_and_restores_position"]
-notes = "The crate can snapshot at any time; the host chooses the autosave interval and the file location."
+owner = "W2"
+files = ["src/sdk_plugin.rs"]
+semantics = ["data-dir-file", "atomic-write", "save-on-start-pause-disable", "restore-paused-on-enable", "remove-when-terminal"]
+tests = ["task_snapshot_survives_disable_and_reenable", "snapshot_survives_shutdown_and_restores_position"]
+notes = "The plugin writes task.json under ctx.data_dir() and restores it paused on enable, so /chunky continue survives a server restart without a crate-owned timer."

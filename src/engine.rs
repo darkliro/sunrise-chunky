@@ -248,7 +248,7 @@ mod tests {
         let engine = new_engine();
         assert_eq!(engine.selection().world, "minecraft:overworld");
         assert_eq!(engine.selection().shape, ShapeKind::Square);
-        assert_eq!(engine.selection().pattern, PatternKind::Loop);
+        assert_eq!(engine.selection().pattern, PatternKind::Ring);
         assert_eq!(engine.selection().radius_x, 500.0);
         assert!(engine.task().is_none());
     }
