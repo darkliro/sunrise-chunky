@@ -34,11 +34,13 @@ pub mod command;
 pub mod engine;
 pub mod error;
 pub mod format;
+pub mod sdk_plugin;
 pub mod selection;
 pub mod shape;
 pub mod task;
 
 pub use error::{Error, Result};
+pub use sdk_plugin::ChunkyPlugin;
 pub use selection::Selection;
 pub use shape::{Area, ChunkIter, PatternKind, ShapeKind};
 pub use task::{GenerationTask, PollOutcome, Progress, TaskSnapshot, TaskState};
