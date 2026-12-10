@@ -1,4 +1,4 @@
-//! `sunrise-plugin-sdk` v3.3.0 host binding for the Chunky engine.
+//! `sunrise-plugin-sdk` v3.5.0 host binding for the Chunky engine.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -6,8 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use sunrise_plugin_sdk::folia::FoliaTaskId;
 use sunrise_plugin_sdk::prelude::{
-    ArgSpec, ArgumentType, CommandActor, CommandResult, CommandSpec, PermissionProvider, Plugin,
-    PluginContext, PluginMeta, SdkResult,
+    ApiVersion, ArgSpec, ArgumentType, CommandActor, CommandResult, CommandSpec,
+    PermissionProvider, Plugin, PluginContext, PluginMeta, SdkResult,
 };
 
 use crate::Selection;
@@ -105,7 +105,7 @@ impl Default for ChunkySdkService {
     }
 }
 
-/// `sunrise-plugin-sdk` v3.3.0 descriptor for `sunrise-chunky`.
+/// `sunrise-plugin-sdk` v3.5.0 descriptor for `sunrise-chunky`.
 pub struct ChunkyPlugin {
     meta: PluginMeta,
     service: Arc<ChunkySdkService>,
@@ -119,7 +119,8 @@ impl ChunkyPlugin {
 
     pub fn with_service(service: Arc<ChunkySdkService>) -> Self {
         Self {
-            meta: PluginMeta::new(PLUGIN_NAME, env!("CARGO_PKG_VERSION")),
+            meta: PluginMeta::new(PLUGIN_NAME, env!("CARGO_PKG_VERSION"))
+                .with_api_version(ApiVersion::new(3, 5)),
             service,
             tick_task: None,
         }
