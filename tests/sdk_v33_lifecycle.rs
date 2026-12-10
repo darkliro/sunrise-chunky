@@ -102,6 +102,33 @@ fn chunky_plugin_boots_serves_commands_and_tears_down() -> SdkResult<()> {
     assert!(messages[0].contains("Cancelled"), "messages: {messages:?}");
     assert_eq!(service.task_state(), Some(TaskState::Cancelled));
 
+    let (result, _) = dispatch(&mut host, &console, "/chunky shape square");
+    assert!(matches!(result, Ok(CommandResult::Ok(None))));
+    let (result, _) = dispatch(&mut host, &console, "/chunky radius 2");
+    assert!(matches!(result, Ok(CommandResult::Ok(None))));
+    let (result, _) = dispatch(&mut host, &console, "/chunky start");
+    assert!(matches!(result, Ok(CommandResult::Ok(None))));
+    assert_eq!(service.task_state(), Some(TaskState::Running));
+
+    let before = service.progress().expect("progress after start");
+    assert_eq!(before.completed, 0);
+    host.advance_folia(1);
+    let advanced = service.progress().expect("progress after one tick");
+    assert_eq!(service.task_state(), Some(TaskState::Running));
+    assert!(
+        advanced.completed > before.completed,
+        "progress: {advanced:?}"
+    );
+    assert!(
+        advanced.completed < advanced.total,
+        "progress: {advanced:?}"
+    );
+
+    host.advance_folia(1);
+    let completed = service.progress().expect("progress after two ticks");
+    assert_eq!(service.task_state(), Some(TaskState::Completed));
+    assert_eq!(completed.completed, completed.total);
+
     let (result, _) = dispatch(&mut host, &console, "/chunky start");
     assert!(matches!(result, Ok(CommandResult::Ok(None))));
     assert_eq!(service.task_state(), Some(TaskState::Running));
@@ -117,6 +144,11 @@ fn chunky_plugin_boots_serves_commands_and_tears_down() -> SdkResult<()> {
     assert!(host.services().get::<ChunkySdkService>().is_none());
     assert!(host.services().is_empty());
     assert!(host.folia().folia_handle().is_empty());
+    assert_eq!(
+        host.folia_mut()
+            .cancel_all_for_plugin(sunrise_chunky::sdk_plugin::PLUGIN_NAME),
+        0
+    );
     assert_eq!(service.selection().world, "minecraft:the_nether");
     Ok(())
 }

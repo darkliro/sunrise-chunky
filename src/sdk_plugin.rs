@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use sunrise_plugin_sdk::folia::FoliaTaskId;
 use sunrise_plugin_sdk::prelude::{
     ArgSpec, ArgumentType, CommandActor, CommandResult, CommandSpec, PermissionProvider, Plugin,
     PluginContext, PluginMeta, SdkResult,
@@ -14,10 +15,13 @@ use crate::command::CommandReply;
 use crate::command::parse::{CommandRequest, Sender};
 use crate::command::parse_with_sender;
 use crate::engine::ChunkyEngine;
-use crate::task::TaskState;
+use crate::task::{PollOutcome, Progress, TaskState};
 
 /// The plugin manifest name used by the SDK manager.
 pub const PLUGIN_NAME: &str = "sunrise-chunky";
+
+/// Chunks handed to the host per Folia tick; the host generates the batch.
+const TICK_CHUNK_BUDGET: u32 = 8;
 
 /// Every permission node the engine checks, mirrored so a player sender carries
 /// exactly the grants the host reports.
@@ -68,6 +72,16 @@ impl ChunkySdkService {
         self.lock().task().is_some()
     }
 
+    /// Advances a running task by at most one tick's chunk budget.
+    pub fn tick(&self, now_ms: u64) -> Option<PollOutcome> {
+        self.lock().poll(now_ms, TICK_CHUNK_BUDGET).ok()
+    }
+
+    /// The current task's progress, if one has been started.
+    pub fn progress(&self) -> Option<Progress> {
+        self.lock().task().map(|task| task.progress_at(now_ms()))
+    }
+
     /// Routes one parsed request against the engine.
     pub fn dispatch(&self, request: &CommandRequest, now_ms: u64) -> CommandReply {
         self.lock().dispatch(request, now_ms)
@@ -95,6 +109,7 @@ impl Default for ChunkySdkService {
 pub struct ChunkyPlugin {
     meta: PluginMeta,
     service: Arc<ChunkySdkService>,
+    tick_task: Option<FoliaTaskId>,
 }
 
 impl ChunkyPlugin {
@@ -106,6 +121,7 @@ impl ChunkyPlugin {
         Self {
             meta: PluginMeta::new(PLUGIN_NAME, env!("CARGO_PKG_VERSION")),
             service,
+            tick_task: None,
         }
     }
 
@@ -127,10 +143,25 @@ impl Plugin for ChunkyPlugin {
 
     fn on_enable(&mut self, ctx: &mut PluginContext<'_>) -> SdkResult<()> {
         ctx.register_service(Arc::clone(&self.service))?;
+        let service = Arc::clone(&self.service);
+        let owner = ctx.folia_owner();
+        let id = ctx.server().global_scheduler_mut().run_at_fixed_rate(
+            owner,
+            1,
+            1,
+            Box::new(move |_server, _handle| {
+                service.tick(now_ms());
+            }),
+        )?;
+        self.tick_task = Some(id);
         register_commands(ctx, Arc::clone(&self.service))
     }
 
-    fn on_disable(&mut self, _ctx: &mut PluginContext<'_>) -> SdkResult<()> {
+    fn on_disable(&mut self, ctx: &mut PluginContext<'_>) -> SdkResult<()> {
+        if let Some(id) = self.tick_task.take() {
+            let owner = ctx.folia_owner();
+            let _ = ctx.server().global_scheduler_mut().cancel(owner, id);
+        }
         self.service.shutdown();
         Ok(())
     }
