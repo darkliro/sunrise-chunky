@@ -1,0 +1,123 @@
+# sunrise-chunky
+
+Chunk pre-generation for [Sunrise](https://playsunrise.net/docs/modding) servers, with
+[pop4959/Chunky](https://github.com/pop4959/Chunky) parity for selection geometry, chunk
+ordering and the tick-budgeted generation task.
+
+The crate never owns a world, a region file or a worker thread. On each tick the host asks
+the task for a batch of chunk coordinates, generates them, and returns control. The engine
+keeps the selection, iterator position, chunk rate and ETA.
+
+## What it does
+
+- Nine Chunky shapes: square, rectangle, circle, ellipse, diamond, star, triangle, pentagon
+  and hexagon.
+- Five ordering patterns: loop, concentric, spiral, ring (the default) and strip.
+- Radius values accept `c` (16 blocks), `r` (512) and `k` (1000) suffixes, plus `+`/`-` for
+  relative changes.
+- A poll-based `GenerationTask` that yields at most a fixed number of chunks per call, so
+  generation never blocks a server tick.
+- `/chunky trim` computes the complement of a selection and hands the host the chunks to
+  delete; the crate itself never deletes region data.
+- `#![forbid(unsafe_code)]`; no server dependency in the core types.
+
+The default selection matches Chunky: `minecraft:overworld`, centre `0, 0`, radius `500`
+blocks, square shape, ring pattern.
+
+## Sunrise plugin SDK
+
+| Item | Value |
+| --- | --- |
+| Plugin struct | `ChunkyPlugin` |
+| Manifest name | `sunrise-chunky` |
+| API version | `ApiVersion::new(3, 5)` |
+| Registered service | `Arc<ChunkySdkService>` |
+| Soft dependencies | none |
+| Host hooks | one Folia fixed-rate task, `/chunky` command |
+
+The crate is built against [`sunrise-plugin-sdk`](https://github.com/darkliro/sunrise-plugin-sdk)
+v3.5.0; `Cargo.lock` pins the SDK to `3.5.0`.
+
+```rust
+use std::sync::Arc;
+use sunrise_chunky::{ChunkyPlugin, ChunkySdkService};
+
+let service = Arc::new(ChunkySdkService::new());
+let plugin = ChunkyPlugin::with_service(Arc::clone(&service));
+```
+
+`ChunkyPlugin::new()` creates its own service. `with_service` lets the host keep a handle to
+the same engine for direct `tick`, `dispatch`, `progress` and `shutdown` calls.
+
+## Commands
+
+Root command: `/chunky` (no aliases).
+
+| Invocation | Permission | Notes |
+| --- | --- | --- |
+| `/chunky world <world>` | `chunky.command.world` | Set or print the target world. |
+| `/chunky shape <shape>` | `chunky.command.shape` | Set or print the shape. |
+| `/chunky pattern <pattern>` | `chunky.command.pattern` | Set or print the ordering pattern. |
+| `/chunky center <x> <z>` | `chunky.command.center` | `centre` is accepted; no coordinates uses the player's position. |
+| `/chunky radius <blocks> [z]` | `chunky.command.radius` | Two radii switch to an ellipse or rectangle automatically. |
+| `/chunky start` | `chunky.command.start` | Start a task from the current selection. |
+| `/chunky pause` | `chunky.command.pause` | Pause and keep the task resumable. |
+| `/chunky continue` | `chunky.command.continue` | `resume` is accepted. |
+| `/chunky cancel` | `chunky.command.cancel` | Drop the task without saving it. |
+| `/chunky progress` | `chunky.command.progress` | `status` is accepted. |
+| `/chunky trim` | `chunky.command.trim` | Count and plan deletion of the complement. |
+| `/chunky quiet <seconds>` | `chunky.command.quiet` | Suppress progress output between reports. |
+| `/chunky silent [off]` | `chunky.command.silent` | Toggle all task output. |
+
+`chunky.admin` (or `*`) grants every node; console senders bypass permission checks.
+
+## Persistence and scheduling
+
+- The plugin registers a Folia fixed-rate task starting at tick 1 and repeating every tick.
+  Each run polls the engine with a budget of **8 chunks per tick**; the host is responsible
+  for generating the returned coordinates.
+- On enable, `<data_dir>/task.json` is restored if present. A restored task always starts
+  **paused**, so a server restart never silently resumes generation.
+- The snapshot is written atomically (temporary file plus rename) after lifecycle or setting
+  changes and when a task finishes, and removed when the task completes or is cancelled.
+- On disable, a running task is paused and persisted. Completed and cancelled tasks leave no
+  snapshot behind.
+
+## Embedding
+
+```rust
+use sunrise_chunky::{GenerationTask, PatternKind, Selection, ShapeKind};
+
+let selection = Selection {
+    shape: ShapeKind::Circle,
+    pattern: PatternKind::Concentric,
+    radius_x: 1_000.0,
+    radius_z: 1_000.0,
+    ..Selection::default()
+};
+
+let mut task = GenerationTask::start(selection, 0)?;
+loop {
+    let batch = task.poll(/* now_ms */ 0, /* chunks this tick */ 8);
+    for chunk in &batch.chunks {
+        // generate chunk.x / chunk.z on the host
+    }
+    if batch.finished {
+        break;
+    }
+}
+```
+
+## Tests
+
+```bash
+cargo test --locked
+```
+
+The suite covers the ported Chunky shape counts, command grammar, parity-ledger integrity and
+the SDK enable/disable lifecycle. It needs no server, world or network.
+
+## License
+
+[PolyForm Shield License 1.0.0](https://polyformproject.org/licenses/shield/1.0.0/), as
+declared in `Cargo.toml`.
