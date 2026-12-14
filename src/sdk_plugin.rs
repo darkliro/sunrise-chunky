@@ -1,4 +1,4 @@
-//! `sunrise-plugin-sdk` v3.5.0 host binding for the Chunky engine.
+//! `sunrise-plugin-sdk` host binding for the Chunky engine.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -181,7 +181,7 @@ impl ChunkyPlugin {
     pub fn with_service(service: Arc<ChunkySdkService>) -> Self {
         Self {
             meta: PluginMeta::new(PLUGIN_NAME, env!("CARGO_PKG_VERSION"))
-                .with_api_version(ApiVersion::new(4, 0)),
+                .with_api_version(ApiVersion::new(5, 0)),
             service,
             tick_task: None,
         }
@@ -293,4 +293,17 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as u64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_plugin_declares_the_v50_api() {
+        let plugin = ChunkyPlugin::new();
+        let meta = plugin.meta();
+        assert_eq!(meta.name, PLUGIN_NAME);
+        assert_eq!(meta.api_version, Some(ApiVersion::new(5, 0)));
+    }
 }
