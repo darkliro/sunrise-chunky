@@ -1,4 +1,4 @@
-//! End-to-end lifecycle test for `sunrise-chunky` as an SDK v3.3.0 plugin.
+//! End-to-end lifecycle test for `sunrise-chunky` as a `sunrise-plugin-sdk` plugin.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

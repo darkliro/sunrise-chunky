@@ -166,7 +166,7 @@ impl Default for ChunkySdkService {
     }
 }
 
-/// `sunrise-plugin-sdk` v3.5.0 descriptor for `sunrise-chunky`.
+/// `sunrise-plugin-sdk` descriptor for `sunrise-chunky`.
 pub struct ChunkyPlugin {
     meta: PluginMeta,
     service: Arc<ChunkySdkService>,
