@@ -181,7 +181,7 @@ impl ChunkyPlugin {
     pub fn with_service(service: Arc<ChunkySdkService>) -> Self {
         Self {
             meta: PluginMeta::new(PLUGIN_NAME, env!("CARGO_PKG_VERSION"))
-                .with_api_version(ApiVersion::new(5, 0)),
+                .with_api_version(ApiVersion::new(6, 0)),
             service,
             tick_task: None,
         }
@@ -304,6 +304,6 @@ mod tests {
         let plugin = ChunkyPlugin::new();
         let meta = plugin.meta();
         assert_eq!(meta.name, PLUGIN_NAME);
-        assert_eq!(meta.api_version, Some(ApiVersion::new(5, 0)));
+        assert_eq!(meta.api_version, Some(ApiVersion::new(6, 0)));
     }
 }
