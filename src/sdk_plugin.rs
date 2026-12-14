@@ -181,7 +181,7 @@ impl ChunkyPlugin {
     pub fn with_service(service: Arc<ChunkySdkService>) -> Self {
         Self {
             meta: PluginMeta::new(PLUGIN_NAME, env!("CARGO_PKG_VERSION"))
-                .with_api_version(ApiVersion::new(3, 5)),
+                .with_api_version(ApiVersion::new(4, 0)),
             service,
             tick_task: None,
         }
