@@ -30,13 +30,13 @@ blocks, square shape, ring pattern.
 | --- | --- |
 | Plugin struct | `ChunkyPlugin` |
 | Manifest name | `sunrise-chunky` |
-| API version | `ApiVersion::new(6, 0)` |
+| API version | `ApiVersion::new(7, 0)` |
 | Registered service | `Arc<ChunkySdkService>` |
 | Soft dependencies | none |
 | Host hooks | one Folia fixed-rate task, `/chunky` command |
 
 The crate is built against [`sunrise-plugin-sdk`](https://github.com/darkliro/sunrise-plugin-sdk)
-v6.0.0; `Cargo.lock` pins the SDK to `6.0.0`.
+v7.0.0; `Cargo.lock` pins the SDK to `7.0.0`.
 
 ```rust
 use std::sync::Arc;

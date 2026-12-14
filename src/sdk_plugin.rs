@@ -181,7 +181,7 @@ impl ChunkyPlugin {
     pub fn with_service(service: Arc<ChunkySdkService>) -> Self {
         Self {
             meta: PluginMeta::new(PLUGIN_NAME, env!("CARGO_PKG_VERSION"))
-                .with_api_version(ApiVersion::new(6, 0)),
+                .with_api_version(ApiVersion::new(7, 0)),
             service,
             tick_task: None,
         }
@@ -209,7 +209,7 @@ impl Plugin for ChunkyPlugin {
         let service = Arc::clone(&self.service);
         let owner = ctx.folia_owner();
         let id = ctx.server().global_scheduler_mut().run_at_fixed_rate(
-            owner,
+            &owner,
             1,
             1,
             Box::new(move |_server, _handle| {
@@ -223,7 +223,7 @@ impl Plugin for ChunkyPlugin {
     fn on_disable(&mut self, ctx: &mut PluginContext<'_>) -> SdkResult<()> {
         if let Some(id) = self.tick_task.take() {
             let owner = ctx.folia_owner();
-            let _ = ctx.server().global_scheduler_mut().cancel(owner, id);
+            let _ = ctx.server().global_scheduler_mut().cancel(&owner, id);
         }
         self.service.shutdown(now_ms())
     }
@@ -304,6 +304,6 @@ mod tests {
         let plugin = ChunkyPlugin::new();
         let meta = plugin.meta();
         assert_eq!(meta.name, PLUGIN_NAME);
-        assert_eq!(meta.api_version, Some(ApiVersion::new(6, 0)));
+        assert_eq!(meta.api_version, Some(ApiVersion::new(7, 0)));
     }
 }
