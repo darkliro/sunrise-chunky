@@ -33,10 +33,10 @@ blocks, square shape, ring pattern.
 | API version | `ApiVersion::new(7, 0)` |
 | Registered service | `Arc<ChunkySdkService>` |
 | Soft dependencies | none |
-| Host hooks | one Folia fixed-rate task, `/chunky` command |
+| Host hooks | one Folia fixed-rate task, `/chunky` command, owned chunk tickets via `ChunkWorldHost` |
 
 The crate is built against [`sunrise-plugin-sdk`](https://github.com/darkliro/sunrise-plugin-sdk)
-v7.0.0; `Cargo.lock` pins the SDK to `7.0.0`.
+8.1.2; `Cargo.lock` pins the SDK to `8.1.2`.
 
 ```rust
 use std::sync::Arc;
@@ -48,6 +48,15 @@ let plugin = ChunkyPlugin::with_service(Arc::clone(&service));
 
 `ChunkyPlugin::new()` creates its own service. `with_service` lets the host keep a handle to
 the same engine for direct `tick`, `dispatch`, `progress` and `shutdown` calls.
+
+On enable, the binding adopts the plugin's owned `ChunkTicketOwner` when the host exposes a
+`ChunkWorldHost`. Each chunk scheduled by a tick is held with an owned chunk ticket, bounded
+by `DEFAULT_MAX_TICKETS_PER_PLUGIN`, and released on disable. Starting a task resolves the
+target `WorldUuid` through `ChunkWorldHost::world_uuid` (falling back to the deterministic
+`WorldUuid::for_world_id` when the host reports none) and tracks it. Every running tick
+verifies the tracked UUID against the host; if the world UUID changes, the task is paused
+before scheduling more chunks and `/chunky continue` refuses to resume it. Disable clears
+the tracked UUIDs along with the ticket owner.
 
 ## Commands
 
@@ -114,8 +123,9 @@ loop {
 cargo test --locked
 ```
 
-The suite covers the ported Chunky shape counts, command grammar, parity-ledger integrity and
-the SDK enable/disable lifecycle. It needs no server, world or network.
+The suite covers the ported Chunky shape counts, command grammar, parity-ledger integrity,
+the SDK enable/disable lifecycle, and `WorldUuid` tracking with mismatch and disable
+cleanup. It needs no server, world or network.
 
 ## License
 

@@ -1,17 +1,19 @@
 //! `sunrise-plugin-sdk` host binding for the Chunky engine.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use sunrise_plugin_sdk::chunk_world::ChunkTicketOwner;
+use sunrise_plugin_sdk::chunk_world::{ChunkTicketId, ChunkTicketOwner, ChunkWorldHost};
 use sunrise_plugin_sdk::folia::FoliaTaskId;
+use sunrise_plugin_sdk::identity::WorldId;
 use sunrise_plugin_sdk::prelude::{
     ApiVersion, ArgSpec, ArgumentType, CommandActor, CommandResult, CommandSpec,
     PermissionProvider, Plugin, PluginContext, PluginMeta, SdkError, SdkResult,
 };
+use sunrise_plugin_sdk::world::WorldUuid;
 
 use crate::Selection;
 use crate::command::CommandReply;
@@ -49,7 +51,8 @@ const PERMISSION_NODES: &[&str] = &[
 
 struct HostBinding {
     owner: Option<ChunkTicketOwner>,
-    tickets: Vec<sunrise_plugin_sdk::chunk_world::ChunkTicketId>,
+    tickets: Vec<ChunkTicketId>,
+    world_uuids: BTreeMap<String, WorldUuid>,
 }
 
 /// Thread-safe facade over [`ChunkyEngine`], shared with the command handler.
@@ -67,6 +70,7 @@ impl ChunkySdkService {
             host: Mutex::new(HostBinding {
                 owner: None,
                 tickets: Vec::new(),
+                world_uuids: BTreeMap::new(),
             }),
         }
     }
@@ -83,12 +87,52 @@ impl ChunkySdkService {
         let mut host = self.lock_host();
         host.owner = Some(owner);
         host.tickets.clear();
+        host.world_uuids.clear();
     }
 
     fn clear_chunk_host(&self) {
         let mut host = self.lock_host();
         host.owner = None;
         host.tickets.clear();
+        host.world_uuids.clear();
+    }
+
+    fn check_world_uuid(
+        &self,
+        host: Option<&dyn ChunkWorldHost>,
+        world: &str,
+    ) -> Result<WorldUuid, String> {
+        let world_id = WorldId::new(world).map_err(|error| error.to_string())?;
+        let host_uuid = host.and_then(|host| host.world_uuid(&world_id));
+        let current = host_uuid.unwrap_or_else(|| WorldUuid::for_world_id(&world_id));
+        let mut binding = self.lock_host();
+        if let Some(recorded) = binding.world_uuids.get(world_id.key()) {
+            if *recorded != current {
+                return Err(format!(
+                    "world '{}' UUID changed from {recorded} to {current}; refusing pre-generation into a mismatched world",
+                    world_id.key()
+                ));
+            }
+            return Ok(*recorded);
+        }
+        binding
+            .world_uuids
+            .insert(world_id.key().to_owned(), current);
+        Ok(current)
+    }
+
+    pub fn clear_world_uuids(&self) {
+        self.lock_host().world_uuids.clear();
+    }
+
+    /// The tracked UUID for `world`, once resolved from the host or its deterministic fallback.
+    pub fn world_uuid(&self, world: &str) -> Option<WorldUuid> {
+        let world_id = WorldId::new(world).ok()?;
+        self.lock_host().world_uuids.get(world_id.key()).copied()
+    }
+
+    pub fn tracked_world_uuids(&self) -> BTreeMap<String, WorldUuid> {
+        self.lock_host().world_uuids.clone()
     }
 
     fn release_chunk_host(&self, server: &mut dyn sunrise_plugin_sdk::server::ServerContext) {
@@ -220,22 +264,34 @@ impl ChunkySdkService {
 
     fn tick_with_chunk_host(
         &self,
-        host: Option<&mut dyn sunrise_plugin_sdk::chunk_world::ChunkWorldHost>,
+        host: Option<&mut dyn ChunkWorldHost>,
         now_ms: u64,
     ) -> Option<PollOutcome> {
+        let (state, task_world) = {
+            let engine = self.lock();
+            (
+                engine.task().map(|task| task.state()),
+                engine.task().map(|task| task.selection().world.clone()),
+            )
+        };
+        if state == Some(TaskState::Running)
+            && let Some(world) = task_world.as_deref()
+            && self.check_world_uuid(host.as_deref(), world).is_err()
+        {
+            let _ = self.lock().pause_task(now_ms);
+            let _ = self.persist(now_ms);
+            return None;
+        }
         let (outcome, world) = {
             let mut engine = self.lock();
             let outcome = engine.poll(now_ms, TICK_CHUNK_BUDGET).ok();
-            let world = engine
-                .task()
-                .map(|task| task.selection().world.clone());
+            let world = engine.task().map(|task| task.selection().world.clone());
             (outcome, world)
         };
         if let Some(outcome) = &outcome {
             if let Some(host) = host
                 && !outcome.chunks.is_empty()
-                && let Some(world) = world
-                    .and_then(|name| sunrise_plugin_sdk::identity::WorldId::new(name).ok())
+                && let Some(world) = world.and_then(|name| WorldId::new(name).ok())
             {
                 self.hold_chunk_tickets(host, &world, &outcome.chunks);
             }
@@ -254,6 +310,43 @@ impl ChunkySdkService {
     /// Routes one parsed request against the engine and saves the task snapshot
     /// when the request changed task lifecycle or settings.
     pub fn dispatch(&self, request: &CommandRequest, now_ms: u64) -> CommandReply {
+        self.dispatch_with_chunk_host(request, None, now_ms)
+    }
+
+    fn dispatch_with_chunk_host(
+        &self,
+        request: &CommandRequest,
+        host: Option<&mut dyn ChunkWorldHost>,
+        now_ms: u64,
+    ) -> CommandReply {
+        if matches!(
+            request.sub.as_deref(),
+            Some("start" | "continue" | "resume")
+        ) && request.sender.allowed(request.permission_node())
+        {
+            let world = {
+                let engine = self.lock();
+                match request.sub.as_deref() {
+                    Some("start") => Some(
+                        request
+                            .arg(0)
+                            .map_or_else(|| engine.selection().world.clone(), str::to_owned),
+                    ),
+                    Some("continue" | "resume") => engine
+                        .task()
+                        .map(|task| task.selection().world.clone())
+                        .or_else(|| Some(engine.selection().world.clone())),
+                    _ => None,
+                }
+            };
+            if let Some(world) = world
+                && let Err(error) = self.check_world_uuid(host.as_deref(), &world)
+            {
+                let mut reply = CommandReply::new();
+                reply.line(format!("Error: {error}"));
+                return reply;
+            }
+        }
         let mut reply = self.lock().dispatch(request, now_ms);
         if changes_task(request)
             && let Err(error) = self.persist(now_ms)
@@ -342,6 +435,7 @@ impl Plugin for ChunkyPlugin {
             let _ = ctx.server().global_scheduler_mut().cancel(&owner, id);
         }
         self.service.release_chunk_host(ctx.server());
+        self.service.clear_world_uuids();
         self.service.shutdown(now_ms())
     }
 }
@@ -375,7 +469,11 @@ fn register_commands(ctx: &mut PluginContext<'_>, service: Arc<ChunkySdkService>
             input.extend(command.args.iter().cloned());
             match parse_with_sender(&input, sender) {
                 Ok(request) => {
-                    let reply = service.dispatch(&request, now_ms());
+                    let reply = service.dispatch_with_chunk_host(
+                        &request,
+                        server.chunk_world_host(),
+                        now_ms(),
+                    );
                     for line in &reply.lines {
                         sink.send_message(line);
                     }
