@@ -1,0 +1,40 @@
+name = "Sunrise Chunky"
+summary = "Tick-budgeted chunk pre-generation for Sunrise servers, compatible with Chunky."
+description = '''
+# Sunrise Chunky
+
+Chunk pre-generation for Sunrise servers, compatible with [pop4959/Chunky](https://github.com/pop4959/Chunky) selection geometry, chunk ordering and tick-budgeted generation.
+
+## Features
+
+- Nine Chunky shapes: square, rectangle, circle, ellipse, diamond, star, triangle, pentagon and hexagon.
+- Five ordering patterns: loop, concentric, spiral, ring (default) and strip.
+- Radius values accepting `c` (16 blocks), `r` (512) and `k` (1000) suffixes, plus `+`/`-` relative changes.
+- Poll-based `GenerationTask` yielding a bounded batch of chunks per tick so generation never blocks a server tick.
+- `/chunky trim` computes the complement of a selection for the host to delete; the core never deletes region data.
+- Owned chunk tickets via `ChunkWorldHost` and a fixed-rate host task; `#![forbid(unsafe_code)]` core with no server dependency.
+
+## Commands
+
+- `/chunky world <world>` — select the target world.
+- `/chunky radius <value>` — set the selection radius (supports relative changes and suffixes).
+- `/chunky shape <shape>` / `/chunky pattern <pattern>` — choose selection shape and ordering.
+- `/chunky start` / `/chunky pause` / `/chunky continue` / `/chunky cancel` — control generation.
+- `/chunky progress` — show current task progress and ETA.
+- `/chunky trim` — compute chunks outside the selection for deletion.
+
+## Requirements
+
+- Sunrise server with plugin API 0.2.
+- Built against `sunrise-plugin-sdk` 8.1.2 (API 7.0).
+'''
+authors = ["darkliro"]
+license = "MIT"
+homepage = "https://github.com/darkliro/sunrise-chunky"
+issues = "https://github.com/darkliro/sunrise-chunky/issues"
+icon = "icon.png"
+categories = ["optimization", "worldgen"]
+
+[[screenshots]]
+path = "overview.png"
+caption = "Sunrise Chunky overview"
