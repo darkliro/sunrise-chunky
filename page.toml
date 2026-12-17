@@ -29,7 +29,7 @@ Chunk pre-generation for Sunrise servers, compatible with [pop4959/Chunky](https
 - Built against `sunrise-plugin-sdk` 8.1.2 (API 7.0).
 '''
 authors = ["darkliro"]
-license = "MIT"
+license = "PolyForm-Shield-1.0.0"
 homepage = "https://github.com/darkliro/sunrise-chunky"
 issues = "https://github.com/darkliro/sunrise-chunky/issues"
 icon = "icon.png"
