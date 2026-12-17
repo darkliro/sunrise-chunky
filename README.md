@@ -1,12 +1,18 @@
 # sunrise-chunky
 
-Chunk pre-generation for [Sunrise](https://playsunrise.net/docs/modding) servers, with
-[pop4959/Chunky](https://github.com/pop4959/Chunky) parity for selection geometry, chunk
+Chunk pre-generation for [Sunrise](https://playsunrise.net/docs/modding) servers, compatible
+with [pop4959/Chunky](https://github.com/pop4959/Chunky) for selection geometry, chunk
 ordering and the tick-budgeted generation task.
 
 The crate never owns a world, a region file or a worker thread. On each tick the host asks
 the task for a batch of chunk coordinates, generates them, and returns control. The engine
 keeps the selection, iterator position, chunk rate and ETA.
+
+## Clean-room provenance
+
+Clean-room implementation: zero upstream Java code is copied, translated, linked, or
+vendored. The crate is written from scratch against the Sunrise SDK and the documented
+behaviour of Chunky, and aims to be compatible with that behaviour.
 
 ## What it does
 
@@ -36,7 +42,8 @@ blocks, square shape, ring pattern.
 | Host hooks | one Folia fixed-rate task, `/chunky` command, owned chunk tickets via `ChunkWorldHost` |
 
 The crate is built against [`sunrise-plugin-sdk`](https://github.com/darkliro/sunrise-plugin-sdk)
-8.1.2; `Cargo.lock` pins the SDK to `8.1.2`.
+v8.1.2; `Cargo.toml` pins the git tag `v8.1.2` and `Cargo.lock` pins the SDK to `8.1.2`, so
+no local sibling checkout is required.
 
 ```rust
 use std::sync::Arc;
@@ -123,7 +130,7 @@ loop {
 cargo test --locked
 ```
 
-The suite covers the ported Chunky shape counts, command grammar, parity-ledger integrity,
+The suite covers the ported Chunky shape counts, command grammar, mapping-ledger integrity,
 the SDK enable/disable lifecycle, and `WorldUuid` tracking with mismatch and disable
 cleanup. It needs no server, world or network.
 

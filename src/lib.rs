@@ -1,12 +1,12 @@
-//! `sunrise-chunky`: Chunky-parity pre-generation for Rust Minecraft servers.
+//! `sunrise-chunky`: Chunky-compatible pre-generation for Rust Minecraft servers.
 //!
-//! Ported from [pop4959/Chunky](https://github.com/pop4959/Chunky) (GPLv3):
+//! Clean-room and compatible with [pop4959/Chunky](https://github.com/pop4959/Chunky):
 //! the selection geometry, the chunk ordering patterns, and the tick-budgeted
 //! generation task. The crate never owns a world, a region file or a thread:
 //! the host asks the task for a batch of chunk coordinates once per tick,
 //! generates them, and calls back with the next tick's budget.
 //!
-//! See `PARITY_AUDIT.md`, `PARITY_LEDGER.toml` and `MASTERPLAN.md` beside this
+//! See `PARITY_LEDGER.toml`, `PARITY_AUDIT.md` and `MASTERPLAN.md` beside this
 //! crate for the upstream mapping and the deliberate substitutions.
 //!
 //! ```
